@@ -1,0 +1,151 @@
+{
+  "slug": "braille-dot-image",
+  "name": "盲文点阵画",
+  "category": "ascii",
+  "sub": "glyph",
+  "tags": ["盲文", "点阵", "针打", "字符画", "复古"],
+  "summary": "用盲文那样两列四行的小点拼出图片，亮处点密、暗处点稀，极细，像针式打印机打出来的",
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "type": "image",
+      "target": "config",
+      "default": "/samples/sample-4.webp"
+    },
+    {
+      "key": "pitch",
+      "label": "点距",
+      "type": "range",
+      "target": "css",
+      "min": 6,
+      "max": 20,
+      "step": 1,
+      "default": 10,
+      "unit": "px"
+    },
+    {
+      "key": "colored",
+      "label": "按原图上色",
+      "type": "toggle",
+      "target": "css",
+      "default": false
+    },
+    {
+      "key": "color",
+      "label": "单色颜色",
+      "type": "color",
+      "target": "css",
+      "default": "#f2ede2",
+      "help": "关掉「按原图上色」后生效"
+    },
+    {
+      "key": "coverage",
+      "label": "打点范围",
+      "type": "range",
+      "target": "css",
+      "min": 0.15,
+      "max": 0.95,
+      "step": 0.05,
+      "default": 0.75,
+      "unit": "",
+      "help": "调高后较暗的地方也会打出点"
+    },
+    {
+      "key": "smooth",
+      "label": "疏密过渡",
+      "type": "toggle",
+      "target": "css",
+      "default": true,
+      "help": "打开后明暗之间用点的疏密过渡，关掉后只分亮和灭两档"
+    },
+    {
+      "key": "backdrop",
+      "label": "垫底画面",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "solid", "label": "纯底色" },
+        { "value": "blur", "label": "模糊原图" },
+        { "value": "clear", "label": "清晰原图" }
+      ],
+      "default": "solid"
+    },
+    {
+      "key": "surface",
+      "label": "底色",
+      "type": "color",
+      "target": "css",
+      "default": "#111318",
+      "help": "「垫底画面」选「纯底色」时生效"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "none", "label": "静止" },
+        { "value": "sweep", "label": "扫光" },
+        { "value": "wave", "label": "波浪" },
+        { "value": "print", "label": "进场逐行打出" }
+      ],
+      "default": "sweep",
+      "help": "系统开了「减少动态效果」时保持静止"
+    },
+    {
+      "key": "speed",
+      "label": "动效速度",
+      "type": "range",
+      "target": "css",
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "default": 1,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    { "id": "default", "name": "米白针打", "values": {} },
+    {
+      "id": "terminal",
+      "name": "绿色终端",
+      "values": {
+        "color": "#5eff9e",
+        "surface": "#060d09",
+        "pitch": 9,
+        "coverage": 0.7,
+        "motion": "wave"
+      }
+    },
+    {
+      "id": "color",
+      "name": "彩色细点",
+      "values": {
+        "colored": true,
+        "surface": "#090a0f",
+        "pitch": 8,
+        "coverage": 0.82
+      }
+    },
+    {
+      "id": "blur",
+      "name": "垫模糊原图",
+      "values": {
+        "colored": true,
+        "backdrop": "blur",
+        "pitch": 10,
+        "coverage": 0.78,
+        "motion": "wave"
+      }
+    }
+  ],
+  "thumb": { "mode": "live" },
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Braille 风格一类效果",
+    "license": "未使用其代码"
+  }
+}

@@ -1,0 +1,162 @@
+{
+  "slug": "shape-palette-image",
+  "name": "形状拼色画",
+  "category": "ascii",
+  "sub": "glyph",
+  "tags": ["海报", "拼色", "几何", "发光", "字符画"],
+  "summary": "把照片重画成一格格小图形，只用一套配色上色，铺在黑底上像一张设计海报",
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "type": "image",
+      "target": "config",
+      "default": "/samples/sample-5.webp"
+    },
+    {
+      "key": "cell",
+      "label": "格子大小",
+      "type": "range",
+      "target": "css",
+      "min": 7,
+      "max": 26,
+      "step": 1,
+      "default": 12,
+      "unit": "px"
+    },
+    {
+      "key": "shape",
+      "label": "图形",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "dot", "label": "圆点" },
+        { "value": "square", "label": "方块" },
+        { "value": "plus", "label": "加号" },
+        { "value": "triangle", "label": "三角" },
+        { "value": "char", "label": "字符" },
+        { "value": "mix", "label": "混搭" }
+      ],
+      "default": "mix"
+    },
+    {
+      "key": "palette",
+      "label": "配色",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "icepink", "label": "冰蓝粉" },
+        { "value": "neon", "label": "霓虹" },
+        { "value": "sunset", "label": "落日" },
+        { "value": "forest", "label": "森林" },
+        { "value": "mono", "label": "黑白灰" }
+      ],
+      "default": "icepink"
+    },
+    {
+      "key": "seed",
+      "label": "随机排法",
+      "type": "range",
+      "target": "css",
+      "min": 1,
+      "max": 50,
+      "step": 1,
+      "default": 1,
+      "unit": "",
+      "help": "拖动切换不同的图形与颜色搭配"
+    },
+    {
+      "key": "glow",
+      "label": "光晕",
+      "type": "range",
+      "target": "css",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "default": 0.5,
+      "unit": ""
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "type": "range",
+      "target": "css",
+      "min": 0.5,
+      "max": 2,
+      "step": 0.05,
+      "default": 1.2,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "none", "label": "静止" },
+        { "value": "wave", "label": "波浪" },
+        { "value": "sparkle", "label": "闪烁" },
+        { "value": "pulse", "label": "呼吸" }
+      ],
+      "default": "sparkle",
+      "help": "系统开了「减少动态效果」时保持静止"
+    },
+    {
+      "key": "speed",
+      "label": "动效速度",
+      "type": "range",
+      "target": "css",
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "default": 1,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    { "id": "default", "name": "冰蓝粉", "values": {} },
+    {
+      "id": "neon-char",
+      "name": "霓虹字符",
+      "values": {
+        "shape": "char",
+        "palette": "neon",
+        "glow": 0.65,
+        "cell": 11,
+        "motion": "wave"
+      }
+    },
+    {
+      "id": "sunset-box",
+      "name": "落日方块",
+      "values": {
+        "shape": "square",
+        "palette": "sunset",
+        "glow": 0.35,
+        "cell": 13,
+        "motion": "pulse"
+      }
+    },
+    {
+      "id": "mono-tri",
+      "name": "黑白三角",
+      "values": {
+        "shape": "triangle",
+        "palette": "mono",
+        "glow": 0.15,
+        "contrast": 1.35,
+        "motion": "wave"
+      }
+    }
+  ],
+  "thumb": { "mode": "live" },
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 ASCII Studio 风格一类效果",
+    "license": "未使用其代码"
+  }
+}

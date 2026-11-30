@@ -1,0 +1,158 @@
+{
+  "slug": "line-weight-image",
+  "name": "粗细线条画",
+  "category": "ascii",
+  "sub": "glyph",
+  "tags": ["线条", "条形码", "扫描线", "版画", "斜线"],
+  "summary": "整张图由一排排平行线拼成，线的粗细跟着明暗走，像条形码或老电视的扫描线",
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "type": "image",
+      "target": "config",
+      "default": "/samples/sample-7.webp"
+    },
+    {
+      "key": "pitch",
+      "label": "线距",
+      "type": "range",
+      "target": "css",
+      "min": 5,
+      "max": 22,
+      "step": 1,
+      "default": 9,
+      "unit": "px"
+    },
+    {
+      "key": "dir",
+      "label": "线的方向",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "vertical", "label": "竖线" },
+        { "value": "diagonal", "label": "斜线" },
+        { "value": "horizontal", "label": "横线" }
+      ],
+      "default": "vertical"
+    },
+    {
+      "key": "colored",
+      "label": "按原图上色",
+      "type": "toggle",
+      "target": "css",
+      "default": true
+    },
+    {
+      "key": "color",
+      "label": "单色颜色",
+      "type": "color",
+      "target": "css",
+      "default": "#e8eef5",
+      "help": "关掉「按原图上色」后生效"
+    },
+    {
+      "key": "backdrop",
+      "label": "垫底画面",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "solid", "label": "纯底色" },
+        { "value": "blur", "label": "模糊原图" },
+        { "value": "clear", "label": "清晰原图" }
+      ],
+      "default": "solid"
+    },
+    {
+      "key": "surface",
+      "label": "底色",
+      "type": "color",
+      "target": "css",
+      "default": "#0a0c10",
+      "help": "「垫底画面」选「纯底色」时生效"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "type": "range",
+      "target": "css",
+      "min": 0.5,
+      "max": 2,
+      "step": 0.05,
+      "default": 1.2,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "none", "label": "静止" },
+        { "value": "wave", "label": "波浪" },
+        { "value": "flow", "label": "流动" },
+        { "value": "pulse", "label": "呼吸" }
+      ],
+      "default": "wave",
+      "help": "系统开了「减少动态效果」时保持静止"
+    },
+    {
+      "key": "speed",
+      "label": "动效速度",
+      "type": "range",
+      "target": "css",
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "default": 1,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    { "id": "default", "name": "条码竖线", "values": {} },
+    {
+      "id": "diagonal",
+      "name": "斜线编织",
+      "values": {
+        "dir": "diagonal",
+        "pitch": 10,
+        "backdrop": "blur",
+        "motion": "flow"
+      }
+    },
+    {
+      "id": "horizontal",
+      "name": "扫描横线",
+      "values": {
+        "dir": "horizontal",
+        "pitch": 8,
+        "surface": "#070b12",
+        "contrast": 1.3,
+        "motion": "flow"
+      }
+    },
+    {
+      "id": "woodcut",
+      "name": "黑白版画",
+      "values": {
+        "dir": "diagonal",
+        "colored": false,
+        "color": "#16161a",
+        "surface": "#f3efe6",
+        "pitch": 8,
+        "contrast": 1.4,
+        "motion": "none"
+      }
+    }
+  ],
+  "thumb": { "mode": "live" },
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Lines、Diagonal 风格一类效果",
+    "license": "未使用其代码"
+  }
+}

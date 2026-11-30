@@ -384,7 +384,6 @@
           if (state.backdrop === 'blur' && blurCanvas) {
             ctx.save();
             ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(blurCanvas, 0, 0, W, H);
             ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
             ctx.fillRect(0, 0, W, H);
