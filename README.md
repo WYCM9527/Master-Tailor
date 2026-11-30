@@ -8,7 +8,7 @@
 
 ## 使用方式（给访客）
 
-1. **挑一个效果**：左侧两级侧边栏浏览——原有分类按触发方式细分，「多卡/图展示」按形态细分（轮播图 / 图片对比 / 滚动交互 / 图墙），「加载」分为页面转场 / loading动画 / 进场，「进度条」分为线性进度 / 环形与仪表 / 滑块 / 按钮与步骤；卡片全部是实时渲染的迷你预览
+1. **挑一个效果**：左侧两级侧边栏浏览——常规分类按触发方式细分，「多卡/图展示」按形态细分（轮播图 / 图片对比 / 滚动交互 / 图墙），「加载」分为页面转场 / loading动画 / 进场，「进度条」分为线性进度 / 环形与仪表 / 滑块 / 按钮与步骤，「ASCII效果」按出图方式分为字符画 / 网点与印刷 / 像素与积木；卡片全部是实时渲染的迷你预览
 2. **调成你要的样子**：右侧面板改颜色、拖滑块，预览 / prompt / 代码三者实时同步
 3. **复制 prompt 粘给你的 AI**：Trae、Qoder、Cursor、Claude Code、扣子编程、CodeBuddy、豆包网页版……任何能写代码的 AI 都可以
 
@@ -41,7 +41,7 @@ pnpm build          # validate + tsc + vite build + 生成 dist/prompts/*.md、c
 - **GitHub Pages**：`.github/workflows/ci.yml` 在 `main` 推送且门禁全绿后自动部署（仓库需已启用 Pages，Settings → Pages → Source 选 GitHub Actions；私有仓库启用 Pages 需要付费套餐，未启用时部署步骤跳过）。项目站默认部署在 `https://<owner>.github.io/<repo>/`，构建时通过 `BASE_PATH` 适配子路径；绑定自定义域名后把仓库 Variables 里的 `SITE_BASE_PATH` 设为 `/`
 - 自行部署到子路径时同样设 `BASE_PATH=/子路径/ pnpm build`；站内的示例图、字体等根路径引用会经 `src/contract/base.ts` 与 `bakeCode` 的 `baseUrl` 改写，导出代码与 prompt 不受影响
 
-首包只带 305 条效果索引（约 190 KB gzip）；每个效果的完整参数表与源码是独立 chunk（`assets/effects/<slug>-*.js`），卡片滚近视口或进入详情页时才加载。
+首包只带 322 条效果索引（约 203 KB gzip）；每个效果的完整参数表与源码是独立 chunk（`assets/effects/<slug>-*.js`），卡片滚近视口或进入详情页时才加载。
 
 字体升级：`pnpm tsx scripts/prepare-fonts.ts`（从 npm 包与 GitHub release 重新生成 `public/fonts/`，产物已提交进仓库）。
 
@@ -58,8 +58,8 @@ effects/<slug>/
 
 ### meta.json
 
-- `category`：`background | button | nav | text | card | showcase | loading | progress | canvas`（侧边栏一级）
-- `sub`：二级分类 id，必须属于所在分类在 `CATEGORIES` 中声明的子类表（`src/contract/categories.ts`）——按钮 / 导航 / 卡片 / 鼠标样式的子类是触发方式（`idle | hover | click | scroll`），背景效果不收 `scroll`，文字效果多一个 `marquee`（跑马灯），「多卡/图展示」是 `carousel | compare | stack-scroll | wall`，「加载」是 `transition | anim | enter`（页面转场 / loading动画 / 进场），「进度条」是 `linear | ring | slider | button`（线性进度 / 环形与仪表 / 滑块 / 按钮与步骤）。分类归属的既定决策见 `docs/sources.md`「分类决策记录」
+- `category`：`background | button | nav | text | card | showcase | loading | progress | canvas | ascii`（侧边栏一级，共 10 类）
+- `sub`：二级分类 id，必须属于所在分类在 `CATEGORIES` 中声明的子类表（`src/contract/categories.ts`）——按钮 / 导航 / 卡片 / 鼠标样式的子类是触发方式（`idle | hover | click | scroll`），背景效果不收 `scroll`，文字效果多一个 `marquee`（跑马灯），「多卡/图展示」是 `carousel | compare | stack-scroll | wall`，「加载」是 `transition | anim | enter`（页面转场 / loading动画 / 进场），「进度条」是 `linear | ring | slider | button`（线性进度 / 环形与仪表 / 滑块 / 按钮与步骤），「ASCII效果」是 `glyph | print | block`（字符画 / 网点与印刷 / 像素与积木）。分类归属的既定决策见 `docs/sources.md`「分类决策记录」
 - `params[]`：9 种控件类型 `color | range | toggle | select | text | font | image | images | colors`（`colors` 为可增删的颜色列表，只允许 `config`，CONFIG 中写成单行数组 `colors: ["#…", …], // 注释`）
   - `target: "css"` → 值注入 `:root` 的 `--mt-<key>`，调参时**热更新**（动画不重置）
   - `target: "config"` → 值注入 JS 顶部 `const CONFIG` 块，调参时**防抖重建**预览
@@ -124,13 +124,13 @@ validate 会检查 index.html 含四个基线能力关键字：`aria-roledescrip
 ## 目录结构
 
 ```text
-effects/           # 305 个效果（内容层，唯一需要日常维护的目录）
+effects/           # 322 个效果，10 个一级分类（内容层，唯一需要日常维护的目录）
 src/contract/      # 类型、zod schema、字体表、分类与子类、示例图表、base（部署路径）、registry（首包索引 + 效果包懒加载）
 src/engine/        # bakeCode（参数烘焙）、renderPrompt（7 段）、urlState（参数 ↔ URL）、textList（多项文本拆分）、search、previewRuntime
 src/components/    # 参数面板 / 预览 iframe / prompt 面板 / 代码面板 / 效果 Cell / 效果包加载 hook / 怎么用区块……
 src/app/           # HashRouter 页面：Home（海报首页 + 分类索引 + 怎么用）/ Gallery（/effects 效果页）/ EffectPage / NotFound
 src/styles/        # tokens（灰阶 / 间距 / 字号）、base（reset）、app（12 栏网格与全部组件样式）、transitions（路由转场）
-scripts/           # validate（契约校验）、smoke（效果冒烟测试）、build-prompts（给 AI 抓取的静态端点：prompts/*.md、code/*.html、meta/*.json、index.json、llms.txt）、prepare-fonts、templates/（轮播 / 转场核心模板）
+scripts/           # validate（契约校验）、smoke（效果冒烟测试）、build-prompts（给 AI 抓取的静态端点：prompts/*.md、code/*.html、meta/*.json、index.json、llms.txt）、prepare-fonts、templates/（轮播 / 转场 / ASCII 图片重绘母版与算法内核）
 public/fonts/      # 自托管 OFL 字体（思源黑体 / 霞鹜文楷 / 得意黑 / JetBrains Mono）+ 许可文件
 public/samples/    # 8 张示例照片（免费可商用素材库，图片 / 图片列表参数默认值）
 tests/             # 引擎单测

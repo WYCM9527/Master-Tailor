@@ -37,7 +37,8 @@
       "default": 16,
       "min": 4,
       "max": 32,
-      "step": 1
+      "step": 1,
+      "displayUnit": " 色"
     },
     {
       "key": "studHighlight",
@@ -69,6 +70,7 @@
       "min": 0.6,
       "max": 2,
       "step": 0.05,
+      "displayUnit": "×",
       "help": "拉高后明暗更分明"
     },
     {
@@ -94,6 +96,7 @@
       "min": 0.3,
       "max": 2.5,
       "step": 0.1,
+      "displayUnit": "×",
       "help": "「动效」选「静止」时不起作用"
     }
   ],

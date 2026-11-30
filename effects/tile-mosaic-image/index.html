@@ -36,10 +36,29 @@
         width: 100%;
         height: 100%;
       }
+
+      .mt-tip {
+        position: fixed;
+        left: 14px;
+        bottom: 12px;
+        z-index: 2;
+        max-width: calc(100vw - 28px);
+        padding: 4px 10px;
+        border-radius: 4px;
+        background: rgba(10, 12, 16, 0.76);
+        color: rgba(236, 240, 248, 0.88);
+        font:
+          12px/1.5 -apple-system,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        pointer-events: none;
+      }
     </style>
   </head>
   <body>
-    <canvas id="c"></canvas>
+    <canvas id="c" role="img" aria-label="瓷砖马赛克画画面"></canvas>
+    <div id="mtTip" class="mt-tip" hidden></div>
     <script>
       /* 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。 */
       const CONFIG = {
@@ -113,6 +132,15 @@
 
       let params = readCssVars();
 
+      // ===== 读不到图片时的内置示意图与提示（不需要提示小字可整段删掉 showFallbackTip） =====
+      const tipEl = document.getElementById('mtTip');
+      function showFallbackTip(text) {
+        if (!tipEl) return;
+        const msg = THUMB_SCALE > 1 ? '' : text || '';
+        tipEl.textContent = msg;
+        tipEl.hidden = !msg;
+      }
+
       function buildFallbackCanvas() {
         const fc = document.createElement('canvas');
         fc.width = 640;
@@ -168,19 +196,7 @@
       }
 
       function drawFallbackNotice() {
-        if (!usingFallback || !fallbackNotice || THUMB_SCALE > 1) return;
-        ctx.save();
-        ctx.font = '12px system-ui, -apple-system, sans-serif';
-        const padX = 10;
-        const maxW = Math.max(160, W - 32);
-        const metrics = ctx.measureText(fallbackNotice);
-        const boxW = Math.min(maxW, metrics.width + padX * 2);
-        ctx.fillStyle = 'rgba(10, 12, 16, 0.76)';
-        ctx.fillRect(14, H - 36, boxW, 24);
-        ctx.fillStyle = 'rgba(236, 240, 248, 0.88)';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(fallbackNotice, 14 + padX, H - 24, boxW - padX * 2);
-        ctx.restore();
+        showFallbackTip(usingFallback ? fallbackNotice : '');
       }
 
       function drawCover(targetCtx, src, dstW, dstH) {

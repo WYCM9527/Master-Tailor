@@ -4,7 +4,7 @@
   "category": "ascii",
   "sub": "block",
   "summary": "把图片显示在一块灯珠屏上：每格一颗会发光的灯，暗处熄灭沉进黑色面板",
-  "tags": ["LED", "点阵屏", "霓虹", "灯牌", "子像素"],
+  "tags": ["LED", "点阵屏", "霓虹", "灯牌", "发光"],
   "source": {
     "kind": "visual-inspiration",
     "name": "ASCII Magic 的 LED Matrix 风格一类效果",
@@ -80,6 +80,7 @@
       "min": 0.6,
       "max": 2.2,
       "step": 0.05,
+      "displayUnit": "×",
       "help": "拉高后明暗更分明"
     },
     {
@@ -105,6 +106,7 @@
       "min": 0.3,
       "max": 2.5,
       "step": 0.1,
+      "displayUnit": "×",
       "help": "「动效」选「静止」时不起作用"
     }
   ],

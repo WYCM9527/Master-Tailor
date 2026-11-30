@@ -4,7 +4,7 @@
   "category": "ascii",
   "sub": "block",
   "summary": "图片变成斜着看的一个个小立方体，每块露出明暗不同的三个面，亮处的方块高出一截",
-  "tags": ["体素", "立方体", "等轴测", "浮雕", "立体"],
+  "tags": ["方块", "立方体", "3D", "浮雕", "立体"],
   "source": {
     "kind": "visual-inspiration",
     "name": "ASCII Magic 的 Voxel 风格一类效果",
@@ -78,6 +78,7 @@
       "min": 0.6,
       "max": 2,
       "step": 0.05,
+      "displayUnit": "×",
       "help": "拉高后明暗更分明"
     },
     {
@@ -103,6 +104,7 @@
       "min": 0.3,
       "max": 2.5,
       "step": 0.1,
+      "displayUnit": "×",
       "help": "「动效」选「静止」时不起作用"
     }
   ],

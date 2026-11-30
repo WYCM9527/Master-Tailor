@@ -93,8 +93,15 @@
         /* @mt:thumb-start */
         if (window.__MT_ENV && window.__MT_ENV.thumb) {
           thumbScale = 1.65;
+          let idleTimer = 0;
           window.__mtOnPointer = (x, y) => {
+            clearTimeout(idleTimer);
+            if (x < 0 || x > viewW || y < 0 || y > viewH) {
+              setPointer(-1e5, -1e5);
+              return;
+            }
             setPointer(x, y);
+            idleTimer = setTimeout(() => setPointer(-1e5, -1e5), 900);
           };
         }
         /* @mt:thumb-end */

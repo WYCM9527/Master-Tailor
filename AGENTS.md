@@ -33,7 +33,8 @@
 - 「加载」下分三个子类：「页面转场」（`loading/transition`）、「loading动画」（`loading/anim`）与「进场」（`loading/enter`），不再按过渡形态或触发方式细分。页面转场只收页面间换场，进场收页面内容出现时的入场动画；随滚动推进的分节、视差、堆叠一律归 `showcase/stack-scroll`。
 - 「进度条」按形态分四个子类：「线性进度」（`progress/linear`）、「环形与仪表」（`progress/ring`）、「滑块」（`progress/slider`）与「按钮与步骤」（`progress/button`）。拖动取值的滑块一律归 `progress/slider`，不放「按钮与交互」。
 - 表单控件归「按钮与交互」，累计 5 个已到阈值：**再加一个就新增「表单控件」分类并迁移现有 5 个**。
-- `canvas` 分类（侧栏名「鼠标样式」）只放光标本体；全屏氛围类与鼠标驱动的整幅图像 / 网格效果归背景。多图 / 卡片墙归 `showcase/wall`。
+- `canvas` 分类（侧栏名「鼠标样式」）只放光标本体；全屏氛围类与鼠标驱动的整幅图像 / 网格效果归背景（唯一例外是重绘单张图片的「字符画图」归 `ascii/glyph`）。多图 / 卡片墙归 `showcase/wall`。
+- 「ASCII效果」（`ascii`，排在侧边栏最后）按画法分「字符画」（`glyph`）、「网点与印刷」（`print`）、「像素与积木」（`block`）三个子类，只收「给一张图、换一种画法重画」的效果；纯背景氛围（像素抖动波等）和文字类（LED 点阵牌）留在原处。
 - 太薄的形态（Hover.css、下划线、图说悬停等）合成一个带 `select` 的合集，不拆成十几个效果。
 
 ## 踩坑警示
@@ -54,3 +55,4 @@
 | 怎么跑、CI、部署、冒烟参数、常见故障、换机器                     | `docs/runbook.md`                                                                |
 | 从哪些源收了什么、不收什么、许可口径、候选池                     | `docs/sources.md`                                                                |
 | 轮播 / 转场新效果的起步模板                                      | `scripts/templates/carousel-core.html`、`scripts/templates/transition-core.html` |
+| ASCII 图片重绘新效果的起步母版与纯函数算法内核                   | `scripts/templates/ascii-core.html`、`scripts/templates/ascii-kernels.js`        |

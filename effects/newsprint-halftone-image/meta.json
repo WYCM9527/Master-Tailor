@@ -4,7 +4,7 @@
   "category": "ascii",
   "sub": "print",
   "summary": "像老报纸上的照片：米色纸面上一排排黑色网点，暗处连成一片，亮处细如针尖",
-  "tags": ["报纸", "网点", "半调", "印刷", "复古"],
+  "tags": ["报纸", "网点", "海报", "印刷", "复古"],
   "source": {
     "kind": "visual-inspiration",
     "name": "ASCII Magic 的 Halftone 风格一类效果",
@@ -38,7 +38,8 @@
       "min": 0,
       "max": 90,
       "step": 1,
-      "unit": "deg"
+      "unit": "deg",
+      "displayUnit": "°"
     },
     {
       "key": "dotShape",
@@ -75,6 +76,7 @@
       "min": 0.6,
       "max": 2.2,
       "step": 0.05,
+      "displayUnit": "×",
       "help": "拉高后明暗更分明"
     },
     {
@@ -109,6 +111,7 @@
       "min": 0.3,
       "max": 2.5,
       "step": 0.1,
+      "displayUnit": "×",
       "help": "「动效」选「静止」时不起作用"
     }
   ],
