@@ -1,0 +1,162 @@
+{
+  "slug": "riso-print-image",
+  "name": "双色油印画",
+  "category": "ascii",
+  "sub": "print",
+  "tags": ["Risograph", "孔版印刷", "双色套印", "蓝晒", "版画颗粒"],
+  "summary": "照片拆成两层彩色油墨叠印在纸上，带着细砂颗粒和一点套印错位，交界处自然混出第三种颜色",
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "type": "image",
+      "target": "config",
+      "default": "/samples/sample-2.webp"
+    },
+    {
+      "key": "darkInk",
+      "label": "暗部墨色",
+      "type": "color",
+      "target": "css",
+      "default": "#1d4ed8"
+    },
+    {
+      "key": "lightInk",
+      "label": "亮部墨色",
+      "type": "color",
+      "target": "css",
+      "default": "#ff3b7f"
+    },
+    {
+      "key": "paper",
+      "label": "纸张颜色",
+      "type": "color",
+      "target": "css",
+      "default": "#f7f1e3"
+    },
+    {
+      "key": "density",
+      "label": "油墨浓度",
+      "type": "range",
+      "target": "css",
+      "min": 0.4,
+      "max": 1.8,
+      "step": 0.05,
+      "default": 1.05,
+      "unit": "",
+      "displayUnit": "×"
+    },
+    {
+      "key": "grain",
+      "label": "油墨颗粒",
+      "type": "range",
+      "target": "css",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "default": 0.55,
+      "help": "调高后油墨表面露出细碎砂点"
+    },
+    {
+      "key": "misalign",
+      "label": "套印错位",
+      "type": "range",
+      "target": "css",
+      "min": 0,
+      "max": 18,
+      "step": 0.5,
+      "default": 5,
+      "unit": "px"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "type": "range",
+      "target": "css",
+      "min": 0.5,
+      "max": 2.2,
+      "step": 0.05,
+      "default": 1.2,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "none", "label": "静止" },
+        { "value": "jitter", "label": "套印微晃" },
+        { "value": "shimmer", "label": "颗粒闪烁" }
+      ],
+      "default": "jitter",
+      "help": "系统开了「减少动态效果」时保持静止"
+    },
+    {
+      "key": "speed",
+      "label": "动效速度",
+      "type": "range",
+      "target": "css",
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "default": 1,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    { "id": "default", "name": "粉蓝错版", "values": {} },
+    {
+      "id": "green-orange",
+      "name": "绿橘海报",
+      "values": {
+        "darkInk": "#0f6b58",
+        "lightInk": "#ff6a2b",
+        "paper": "#f5efe0",
+        "density": 1.1,
+        "grain": 0.6,
+        "misalign": 6,
+        "contrast": 1.25,
+        "motion": "jitter"
+      }
+    },
+    {
+      "id": "cyanotype",
+      "name": "蓝晒白图",
+      "values": {
+        "darkInk": "#0d3b66",
+        "lightInk": "#4ea8de",
+        "paper": "#f6f8fa",
+        "density": 1.15,
+        "grain": 0.45,
+        "misalign": 1.5,
+        "contrast": 1.35,
+        "motion": "shimmer"
+      }
+    },
+    {
+      "id": "ukiyoe",
+      "name": "浮世绘套色",
+      "values": {
+        "darkInk": "#23293d",
+        "lightInk": "#c84b31",
+        "paper": "#efe4cc",
+        "density": 1.1,
+        "grain": 0.5,
+        "misalign": 3.5,
+        "contrast": 1.3,
+        "motion": "none"
+      }
+    }
+  ],
+  "thumb": { "mode": "live" },
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Risograph、Cyanotype、Woodblock 风格一类效果",
+    "license": "未使用其代码"
+  }
+}

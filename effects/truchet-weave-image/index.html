@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>迷宫编织画</title>
+    <style>
+      :root {
+        /* ===== 可调参数（由裁缝大师写入当前值，也可手动修改） ===== */
+        --mt-bg: #08121c; /* 舞台页面底色 */
+        --mt-cell: 15px; /* 格子大小 */
+        --mt-pattern: arc; /* 纹样：arc 圆弧迷宫 / slash 斜线迷宫 / weave 穿插编织 */
+        --mt-stroke: 1; /* 线的粗细 */
+        --mt-colored: 0; /* 按原图上色：1 开启 / 0 关闭 */
+        --mt-color: #5ef2e4; /* 单色颜色 */
+        --mt-surface: #08121c; /* 底色 */
+        --mt-contrast: 1.2; /* 对比度 */
+        --mt-motion: reroute; /* 动效：none 静止 / reroute 迷宫改道 / pulseFlow 沿线流光 / breathe 呼吸 */
+        --mt-speed: 1; /* 动效速度 */
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-surface);
+      }
+
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      .mt-tip {
+        position: fixed;
+        left: 14px;
+        bottom: 12px;
+        z-index: 2;
+        max-width: calc(100vw - 28px);
+        padding: 4px 10px;
+        border-radius: 4px;
+        background: rgba(10, 10, 15, 0.74);
+        color: rgba(255, 255, 255, 0.88);
+        font:
+          12px/1.5 -apple-system,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        pointer-events: none;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        canvas {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="mtCanvas" role="img" aria-label="迷宫编织图片重绘画面"></canvas>
+    <div id="mtTip" class="mt-tip" hidden></div>
+    <script>
+      // 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。
+      const CONFIG = {
+        photo: '/samples/sample-4.webp', // 图片
+      };
+
+      (function () {
+        const canvas = document.getElementById('mtCanvas');
+        const ctx = canvas.getContext('2d');
+        const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+        let reduceMotion = motionQuery.matches;
+
+        let thumbScale = 1;
+        /* @mt:thumb-start */
+        if (window.__MT_ENV && window.__MT_ENV.thumb) {
+          thumbScale = 1.65;
+        }
+        /* @mt:thumb-end */
+
+        // ===== 读不到图片时的内置示意图与提示（不需要提示小字可整段删掉 showFallbackTip） =====
+        const tipEl = document.getElementById('mtTip');
+        const FALLBACK_TEXT = {
+          fileMissing:
+            '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。',
+          fileBlocked:
+            '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。',
+          webMissing: '没找到图片，现在显示的是示意图。请检查代码里的图片路径。',
+          webBlocked:
+            '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
+        };
+        function showFallbackTip(kind) {
+          if (!tipEl) return;
+          tipEl.textContent = FALLBACK_TEXT[kind] || '';
+          tipEl.hidden = !tipEl.textContent;
+        }
+        function buildDemoScene() {
+          const c = document.createElement('canvas');
+          const w = 640;
+          const h = 480;
+          c.width = w;
+          c.height = h;
+          const g = c.getContext('2d');
+          const sky = g.createLinearGradient(0, 0, 0, h * 0.68);
+          sky.addColorStop(0, '#0d1b3e');
+          sky.addColorStop(0.52, '#2d4678');
+          sky.addColorStop(1, '#f0a36a');
+          g.fillStyle = sky;
+          g.fillRect(0, 0, w, h);
+          const glow = g.createRadialGradient(w * 0.7, h * 0.25, 12, w * 0.7, h * 0.25, 120);
+          glow.addColorStop(0, 'rgba(255, 248, 220, 1)');
+          glow.addColorStop(0.35, 'rgba(255, 224, 168, 0.55)');
+          glow.addColorStop(1, 'rgba(255, 200, 140, 0)');
+          g.fillStyle = glow;
+          g.fillRect(0, 0, w, h);
+          g.fillStyle = '#fff9e2';
+          g.beginPath();
+          g.arc(w * 0.7, h * 0.25, 34, 0, Math.PI * 2);
+          g.fill();
+          const ridges = [
+            {
+              fill: '#3c4d7a',
+              pts: [
+                [0, 0.56],
+                [0.18, 0.42],
+                [0.36, 0.52],
+                [0.58, 0.34],
+                [0.82, 0.49],
+                [1, 0.41],
+              ],
+            },
+            {
+              fill: '#233054',
+              pts: [
+                [0, 0.64],
+                [0.24, 0.48],
+                [0.46, 0.6],
+                [0.72, 0.46],
+                [0.9, 0.57],
+                [1, 0.53],
+              ],
+            },
+            {
+              fill: '#12192e',
+              pts: [
+                [0, 0.7],
+                [0.15, 0.6],
+                [0.35, 0.68],
+                [0.54, 0.58],
+                [0.78, 0.67],
+                [1, 0.61],
+              ],
+            },
+          ];
+          for (const layer of ridges) {
+            g.fillStyle = layer.fill;
+            g.beginPath();
+            g.moveTo(0, h * 0.72);
+            for (const p of layer.pts) g.lineTo(p[0] * w, p[1] * h);
+            g.lineTo(w, h * 0.72);
+            g.closePath();
+            g.fill();
+          }
+          const lake = g.createLinearGradient(0, h * 0.68, 0, h);
+          lake.addColorStop(0, '#364b74');
+          lake.addColorStop(0.5, '#1b2847');
+          lake.addColorStop(1, '#0b1020');
+          g.fillStyle = lake;
+          g.fillRect(0, h * 0.68, w, h * 0.32);
+          g.fillStyle = 'rgba(255, 232, 182, 0.72)';
+          for (let i = 0; i < 14; i++) {
+            const y = h * (0.7 + i * 0.02);
+            const rw = Math.max(10, 68 - i * 3.8 + (i % 3) * 9);
+            g.fillRect(w * 0.7 - rw / 2, y, rw, 2.5);
+          }
+          g.fillStyle = '#090d18';
+          g.beginPath();
+          g.moveTo(0, h);
+          g.lineTo(0, h * 0.75);
+          g.lineTo(w * 0.28, h * 0.84);
+          g.lineTo(w * 0.36, h);
+          g.closePath();
+          g.fill();
+          for (const tx of [0.09, 0.17, 0.23]) {
+            const baseY = h * 0.83;
+            const th = tx === 0.17 ? 96 : 68;
+            g.beginPath();
+            g.moveTo(w * tx, baseY - th);
+            g.lineTo(w * tx - th * 0.28, baseY);
+            g.lineTo(w * tx + th * 0.28, baseY);
+            g.closePath();
+            g.fill();
+          }
+          return c;
+        }
+
+        // ===== 纯算法内核（来自 ascii-kernels.js） =====
+        // 内部依赖：无
+        function hash2(x, y, seed = 0) {
+          let h = (seed | 0) ^ 0x2545f491;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          h = ((h ^ (h >>> 16)) + (x | 0)) | 0;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          h = ((h ^ (h >>> 16)) + (y | 0)) | 0;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        }
+
+        function clamp01(v) {
+          return v < 0 ? 0 : v > 1 ? 1 : v;
+        }
+        function smoothstep(t) {
+          const u = clamp01(t);
+          return u * u * (3 - 2 * u);
+        }
+        function parseHex(hex) {
+          const s = (hex || '#000000').trim().replace('#', '');
+          const n = parseInt(s.length === 3 ? s[0] + s[0] + s[1] + s[1] + s[2] + s[2] : s, 16);
+          if (Number.isNaN(n)) return [0, 0, 0];
+          return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        }
+        function relLum(rgb) {
+          return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+        }
+
+        // ===== 参数状态（CSS 变量即时热更新） =====
+        const state = {
+          cell: 15,
+          pattern: 'arc',
+          stroke: 1,
+          colored: false,
+          color: '#5ef2e4',
+          colorRgb: [94, 242, 228],
+          surface: '#08121c',
+          surfaceRgb: [8, 18, 28],
+          contrast: 1.2,
+          motion: 'reroute',
+          speed: 1,
+        };
+
+        function readCssVars() {
+          const cs = getComputedStyle(document.documentElement);
+          const num = (k, fb) => {
+            const v = parseFloat(cs.getPropertyValue(k));
+            return Number.isFinite(v) ? v : fb;
+          };
+          const str = (k, fb) => cs.getPropertyValue(k).trim() || fb;
+          state.cell = Math.max(6, num('--mt-cell', 15));
+          state.pattern = str('--mt-pattern', 'arc');
+          state.stroke = Math.max(0.2, num('--mt-stroke', 1));
+          state.colored = str('--mt-colored', '0') !== '0';
+          state.color = str('--mt-color', '#5ef2e4');
+          state.colorRgb = parseHex(state.color);
+          state.surface = str('--mt-surface', '#08121c');
+          state.surfaceRgb = parseHex(state.surface);
+          state.contrast = num('--mt-contrast', 1.2);
+          state.motion = str('--mt-motion', 'reroute');
+          state.speed = num('--mt-speed', 1);
+        }
+
+        // ===== 视口与网格采样缓存 =====
+        let W = 0;
+        let H = 0;
+        let dpr = 1;
+        let sourceDrawable = null;
+        let srcW = 0;
+        let srcH = 0;
+        let cols = 0;
+        let rows = 0;
+        let tileSize = 15;
+        let gridRgba = null;
+        let gridLum = null;
+        let gridAlpha = null;
+        let gridOrient = null;
+        let gridPhase = null;
+
+        const offCanvas = document.createElement('canvas');
+        const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+        function resizeViewport() {
+          W = Math.max(1, window.innerWidth);
+          H = Math.max(1, window.innerHeight);
+          dpr = Math.min(2, window.devicePixelRatio || 1);
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function drawCover(targetCtx, tw, th) {
+          const s = Math.max(tw / srcW, th / srcH);
+          const dw = srcW * s;
+          const dh = srcH * s;
+          targetCtx.clearRect(0, 0, tw, th);
+          targetCtx.drawImage(sourceDrawable, (tw - dw) / 2, (th - dh) / 2, dw, dh);
+        }
+
+        function resample() {
+          if (!sourceDrawable || W < 1 || H < 1) return false;
+          // 保持严格正方形晶格，相邻四边中点才能严丝合缝衔接
+          tileSize = Math.max(6, Math.round(state.cell * thumbScale));
+          cols = Math.max(1, Math.ceil(W / tileSize));
+          rows = Math.max(1, Math.ceil(H / tileSize));
+
+          offCanvas.width = cols;
+          offCanvas.height = rows;
+          drawCover(offCtx, cols, rows);
+
+          let data;
+          try {
+            data = offCtx.getImageData(0, 0, cols, rows).data;
+          } catch {
+            return false;
+          }
+
+          const total = cols * rows;
+          gridRgba = new Uint8ClampedArray(data);
+          gridLum = new Float32Array(total);
+          gridAlpha = new Uint8Array(total);
+          gridOrient = new Uint8Array(total);
+          gridPhase = new Float32Array(total);
+          for (let y = 0; y < rows; y++) {
+            for (let x = 0; x < cols; x++) {
+              const i = y * cols + x;
+              const o = i * 4;
+              gridAlpha[i] = data[o + 3] >= 64 ? 1 : 0;
+              gridLum[i] =
+                (0.2126 * data[o] + 0.7152 * data[o + 1] + 0.0722 * data[o + 2]) / 255;
+              // 混合格点随机与局部明暗方向生成迷宫朝向
+              gridOrient[i] = hash2(x, y, 17) >= 0.5 ? 1 : 0;
+              gridPhase[i] = hash2(x, y, 53);
+            }
+          }
+          return true;
+        }
+
+        function shouldInvertForPositive() {
+          const bgL = relLum(state.surfaceRgb);
+          if (!state.colored) return relLum(state.colorRgb) < bgL;
+          return bgL > 0.55;
+        }
+
+        // 绘制单格圆弧迷宫：blend = 0 连 (上-左, 右-下)，blend = 1 连 (上-右, 左-下)，过渡中用平滑曲线插值
+        function strokeArcTile(x0, y0, s, hs, blend) {
+          if (blend <= 0.001) {
+            ctx.beginPath();
+            ctx.arc(x0, y0, hs, 0, Math.PI * 0.5);
+            ctx.moveTo(x0 + s, y0 + hs);
+            ctx.arc(x0 + s, y0 + s, hs, Math.PI * 1.5, Math.PI, true);
+            ctx.stroke();
+            return;
+          }
+          if (blend >= 0.999) {
+            ctx.beginPath();
+            ctx.arc(x0 + s, y0, hs, Math.PI * 0.5, Math.PI);
+            ctx.moveTo(x0, y0 + hs);
+            ctx.arc(x0, y0 + s, hs, Math.PI * 1.5, Math.PI * 2);
+            ctx.stroke();
+            return;
+          }
+          // 迷宫改道过渡态：上端切向连到左/右插值点，下端对称变形
+          const tx = x0 + hs;
+          const ty = y0;
+          const bx = x0 + hs;
+          const by = y0 + s;
+          const lx = x0;
+          const ly = y0 + hs;
+          const rx = x0 + s;
+          const ry = y0 + hs;
+          const k = 0.552;
+          const e1x = lx + (rx - lx) * blend;
+          const e1y = ly;
+          const e2x = rx + (lx - rx) * blend;
+          const e2y = ry;
+          const dir1 = blend * 2 - 1;
+          ctx.beginPath();
+          ctx.moveTo(tx, ty);
+          ctx.bezierCurveTo(
+            tx,
+            ty + hs * k,
+            e1x - dir1 * hs * k * 0.55,
+            e1y,
+            e1x,
+            e1y,
+          );
+          ctx.moveTo(bx, by);
+          ctx.bezierCurveTo(
+            bx,
+            by - hs * k,
+            e2x + dir1 * hs * k * 0.55,
+            e2y,
+            e2x,
+            e2y,
+          );
+          ctx.stroke();
+        }
+
+        // 绘制斜线迷宫（45 度折线迷宫，四边中点严丝合缝相连）
+        function strokeSlashTile(x0, y0, s, hs, blend) {
+          const tx = x0 + hs;
+          const ty = y0;
+          const bx = x0 + hs;
+          const by = y0 + s;
+          const lx = x0;
+          const ly = y0 + hs;
+          const rx = x0 + s;
+          const ry = y0 + hs;
+          const e1x = lx + (rx - lx) * blend;
+          const e2x = rx + (lx - rx) * blend;
+
+          ctx.beginPath();
+          ctx.moveTo(tx, ty);
+          ctx.lineTo(e1x, ly);
+          ctx.moveTo(bx, by);
+          ctx.lineTo(e2x, ry);
+          ctx.stroke();
+        }
+
+        // 绘制穿插编织（一横一竖正交织带，中心上下压叠并留底色间隙）
+        function drawWeaveTile(x0, y0, s, hs, vertOver, strokeColor, lw) {
+          const cx = x0 + hs;
+          const cy = y0 + hs;
+          const gapW = lw + Math.max(1.6, s * 0.14);
+
+          if (vertOver) {
+            // 底层横带
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = lw;
+            ctx.beginPath();
+            ctx.moveTo(x0, cy);
+            ctx.lineTo(x0 + s, cy);
+            ctx.stroke();
+            // 底色遮挡槽
+            ctx.strokeStyle = state.surface;
+            ctx.lineWidth = gapW;
+            ctx.beginPath();
+            ctx.moveTo(cx, y0 + hs * 0.24);
+            ctx.lineTo(cx, y0 + s - hs * 0.24);
+            ctx.stroke();
+            // 顶层竖带
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = lw;
+            ctx.beginPath();
+            ctx.moveTo(cx, y0);
+            ctx.lineTo(cx, y0 + s);
+            ctx.stroke();
+          } else {
+            // 底层竖带
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = lw;
+            ctx.beginPath();
+            ctx.moveTo(cx, y0);
+            ctx.lineTo(cx, y0 + s);
+            ctx.stroke();
+            // 底色遮挡槽
+            ctx.strokeStyle = state.surface;
+            ctx.lineWidth = gapW;
+            ctx.beginPath();
+            ctx.moveTo(x0 + hs * 0.24, cy);
+            ctx.lineTo(x0 + s - hs * 0.24, cy);
+            ctx.stroke();
+            // 顶层横带
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = lw;
+            ctx.beginPath();
+            ctx.moveTo(x0, cy);
+            ctx.lineTo(x0 + s, cy);
+            ctx.stroke();
+          }
+        }
+
+        // ===== 重绘层 =====
+        function renderGrid(now, animStart) {
+          ctx.fillStyle = state.surface;
+          ctx.fillRect(0, 0, W, H);
+          if (!gridLum) return true;
+
+          const invert = shouldInvertForPositive();
+          const contrast = state.contrast;
+          const motion = reduceMotion ? 'none' : state.motion;
+          const t = ((now - animStart) / 1000) * state.speed;
+          const s = tileSize;
+          const hs = s * 0.5;
+          const pattern = state.pattern;
+          const strokeScale = state.stroke;
+          const baseColor = state.color;
+          const baseRgb = state.colorRgb;
+
+          ctx.lineCap = pattern === 'weave' ? 'butt' : 'round';
+          ctx.lineJoin = 'round';
+
+          for (let y = 0; y < rows; y++) {
+            const y0 = y * s;
+            for (let x = 0; x < cols; x++) {
+              const i = y * cols + x;
+              if (!gridAlpha[i]) continue;
+
+              let l = clamp01((gridLum[i] - 0.5) * contrast + 0.5);
+              let flowBoost = 0;
+              if (motion === 'pulseFlow') {
+                const wave = Math.sin((x * 0.21 + y * 0.17) - t * 2.8 + gridPhase[i] * 1.4);
+                flowBoost = Math.max(0, wave - 0.35) / 0.65;
+              } else if (motion === 'breathe') {
+                const br = Math.sin(t * 1.9 + (x + y) * 0.06) * 0.09;
+                l = clamp01(l + (invert ? -br : br));
+              }
+
+              let weight = invert ? 1 - l : l;
+              weight = clamp01(weight + flowBoost * 0.18);
+              if (weight < 0.045) continue;
+
+              // 计算当前格子的朝向（0 或 1，迷宫改道时周期平滑翻转）
+              let blend = gridOrient[i];
+              if (motion === 'reroute') {
+                const cycle = t * 0.36 + gridPhase[i] * 4.0;
+                const step = Math.floor(cycle);
+                const frac = cycle - step;
+                const cur = (gridOrient[i] + (step & 1)) & 1;
+                const nxt = cur ^ 1;
+                const p = frac < 0.24 ? smoothstep(frac / 0.24) : 1;
+                blend = step === 0 && frac >= 0.24 ? cur : (1 - p) * (cur ^ 1) + p * cur;
+                void nxt;
+              }
+
+              // 计算线条颜色
+              let strokeColor = baseColor;
+              if (state.colored) {
+                const o = i * 4;
+                let cr = clamp01((gridRgba[o] / 255 - 0.5) * contrast + 0.5) * 255;
+                let cg = clamp01((gridRgba[o + 1] / 255 - 0.5) * contrast + 0.5) * 255;
+                let cb = clamp01((gridRgba[o + 2] / 255 - 0.5) * contrast + 0.5) * 255;
+                if (flowBoost > 0.02) {
+                  cr = cr + (255 - cr) * flowBoost * 0.32;
+                  cg = cg + (255 - cg) * flowBoost * 0.32;
+                  cb = cb + (255 - cb) * flowBoost * 0.32;
+                }
+                strokeColor =
+                  'rgb(' + Math.round(cr) + ',' + Math.round(cg) + ',' + Math.round(cb) + ')';
+              } else if (flowBoost > 0.02) {
+                const lift = invert ? -42 * flowBoost : 56 * flowBoost;
+                const cr = Math.max(0, Math.min(255, Math.round(baseRgb[0] + lift)));
+                const cg = Math.max(0, Math.min(255, Math.round(baseRgb[1] + lift)));
+                const cb = Math.max(0, Math.min(255, Math.round(baseRgb[2] + lift)));
+                strokeColor = 'rgb(' + cr + ',' + cg + ',' + cb + ')';
+              }
+
+              const x0 = x * s;
+              const lw = Math.max(
+                0.65,
+                Math.min(s * 0.46, s * (0.045 + 0.33 * Math.pow(weight, 1.15)) * strokeScale),
+              );
+
+              if (pattern === 'weave') {
+                drawWeaveTile(x0, y0, s, hs, blend >= 0.5, strokeColor, lw * 1.08);
+              } else if (pattern === 'slash') {
+                ctx.strokeStyle = strokeColor;
+                ctx.lineWidth = lw;
+                strokeSlashTile(x0, y0, s, hs, blend);
+              } else {
+                ctx.strokeStyle = strokeColor;
+                ctx.lineWidth = lw;
+                strokeArcTile(x0, y0, s, hs, blend);
+                // 重墨/高亮核心区加内圈核心微点，增强近看细节与远看体积感
+                if (weight > 0.8 && s >= 11) {
+                  ctx.fillStyle = strokeColor;
+                  ctx.beginPath();
+                  ctx.arc(x0 + hs, y0 + hs, Math.max(0.8, lw * 0.34), 0, Math.PI * 2);
+                  ctx.fill();
+                }
+              }
+            }
+          }
+
+          return motion === 'none';
+        }
+
+        // ===== 渲染调度（静止零开销，动画约 30 帧/秒，后台暂停） =====
+        let rafId = 0;
+        let lastFrame = 0;
+        let animStart = performance.now();
+        let dirty = true;
+
+        function tick(now) {
+          rafId = 0;
+          if (document.hidden) return;
+          if (!dirty && now - lastFrame < (thumbScale > 1 ? 85 : 32)) {
+            rafId = requestAnimationFrame(tick);
+            return;
+          }
+          dirty = false;
+          lastFrame = now;
+          const settled = renderGrid(now, animStart);
+          if (!settled) rafId = requestAnimationFrame(tick);
+        }
+
+        function scheduleDraw() {
+          dirty = true;
+          if (!rafId && !document.hidden) rafId = requestAnimationFrame(tick);
+        }
+
+        // ===== 启动与监听 =====
+        readCssVars();
+        resizeViewport();
+        ctx.fillStyle = state.surface;
+        ctx.fillRect(0, 0, W, H);
+
+        let prevCell = state.cell;
+        let prevMotion = state.motion;
+        new MutationObserver(() => {
+          readCssVars();
+          if (state.cell !== prevCell) {
+            prevCell = state.cell;
+            resample();
+          }
+          if (state.motion !== prevMotion) {
+            prevMotion = state.motion;
+            animStart = performance.now();
+          }
+          scheduleDraw();
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+
+        window.addEventListener('resize', () => {
+          resizeViewport();
+          if (sourceDrawable) resample();
+          scheduleDraw();
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = 0;
+          } else {
+            scheduleDraw();
+          }
+        });
+
+        motionQuery.addEventListener('change', (e) => {
+          reduceMotion = e.matches;
+          scheduleDraw();
+        });
+
+        function applyFallback(kind) {
+          const demo = buildDemoScene();
+          sourceDrawable = demo;
+          srcW = demo.width;
+          srcH = demo.height;
+          showFallbackTip(kind);
+          resample();
+          animStart = performance.now();
+          scheduleDraw();
+        }
+
+        const isFile = location.protocol === 'file:';
+        const img = new Image();
+        img.onload = () => {
+          sourceDrawable = img;
+          srcW = img.naturalWidth || img.width;
+          srcH = img.naturalHeight || img.height;
+          if (!resample()) {
+            applyFallback(isFile ? 'fileBlocked' : 'webBlocked');
+            return;
+          }
+          animStart = performance.now();
+          scheduleDraw();
+        };
+        img.onerror = () => {
+          applyFallback(isFile ? 'fileMissing' : 'webMissing');
+        };
+        img.src = CONFIG.photo;
+      })();
+    </script>
+  </body>
+</html>
