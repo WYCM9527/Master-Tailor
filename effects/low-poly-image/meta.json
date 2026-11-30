@@ -1,0 +1,172 @@
+{
+  "slug": "low-poly-image",
+  "name": "多边形切面画",
+  "category": "ascii",
+  "sub": "block",
+  "tags": ["低多边形", "Low Poly", "水晶切面", "彩绘玻璃", "Delaunay"],
+  "summary": "把照片切成大大小小的三角形或多边形色块，轮廓处细密、背景处大块，加上黑边就像教堂彩绘花窗",
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "type": "image",
+      "target": "config",
+      "default": "/samples/sample-3.webp"
+    },
+    {
+      "key": "count",
+      "label": "切面数量",
+      "type": "range",
+      "target": "css",
+      "min": 200,
+      "max": 1800,
+      "step": 50,
+      "default": 850,
+      "unit": "",
+      "displayUnit": " 块"
+    },
+    {
+      "key": "shape",
+      "label": "切面形状",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "tri", "label": "三角切面" },
+        { "value": "voronoi", "label": "水晶多边形" },
+        { "value": "stained", "label": "彩窗花格" }
+      ],
+      "default": "tri"
+    },
+    {
+      "key": "adaptive",
+      "label": "细节加密",
+      "type": "range",
+      "target": "css",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "default": 0.75,
+      "help": "调高后轮廓与细节处切面更细密，调为 0 则全图大小均匀"
+    },
+    {
+      "key": "edgeWidth",
+      "label": "棱线宽度",
+      "type": "range",
+      "target": "css",
+      "min": 0,
+      "max": 4,
+      "step": 0.2,
+      "default": 0.6,
+      "unit": "px"
+    },
+    {
+      "key": "edgeColor",
+      "label": "棱线颜色",
+      "type": "color",
+      "target": "css",
+      "default": "#12131a",
+      "help": "棱线宽度大于 0 时可见"
+    },
+    {
+      "key": "facetPop",
+      "label": "切面反差",
+      "type": "range",
+      "target": "css",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "default": 0.35,
+      "help": "拉开相邻切面的深浅差别，棱角更分明"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "type": "range",
+      "target": "css",
+      "min": 0.5,
+      "max": 2.2,
+      "step": 0.05,
+      "default": 1.2,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "none", "label": "静止" },
+        { "value": "shimmer", "label": "晶面呼吸" },
+        { "value": "sweep", "label": "扫光" },
+        { "value": "reveal", "label": "进场逐片拼合" }
+      ],
+      "default": "shimmer",
+      "help": "系统开了「减少动态效果」时保持静止"
+    },
+    {
+      "key": "speed",
+      "label": "动效速度",
+      "type": "range",
+      "target": "css",
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "default": 1,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    { "id": "default", "name": "几何低多边形", "values": {} },
+    {
+      "id": "stained-glass",
+      "name": "教堂彩绘窗",
+      "values": {
+        "shape": "stained",
+        "count": 650,
+        "adaptive": 0.6,
+        "edgeWidth": 2.4,
+        "edgeColor": "#141118",
+        "facetPop": 0.45,
+        "contrast": 1.3,
+        "motion": "sweep"
+      }
+    },
+    {
+      "id": "ice-crystal",
+      "name": "冰晶碎块",
+      "values": {
+        "shape": "voronoi",
+        "count": 900,
+        "adaptive": 0.7,
+        "edgeWidth": 0.8,
+        "edgeColor": "#d8f3ff",
+        "facetPop": 0.55,
+        "contrast": 1.25,
+        "motion": "shimmer"
+      }
+    },
+    {
+      "id": "fine-seamless",
+      "name": "细密无框",
+      "values": {
+        "shape": "tri",
+        "count": 1500,
+        "adaptive": 0.85,
+        "edgeWidth": 0,
+        "facetPop": 0.25,
+        "contrast": 1.2,
+        "motion": "shimmer"
+      }
+    }
+  ],
+  "thumb": { "mode": "live" },
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Low Poly、Crystallize、Tinted Glass 风格一类效果",
+    "license": "未使用其代码"
+  }
+}

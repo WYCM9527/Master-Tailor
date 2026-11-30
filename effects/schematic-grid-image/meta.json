@@ -1,0 +1,163 @@
+{
+  "slug": "schematic-grid-image",
+  "name": "工程蓝图画",
+  "category": "ascii",
+  "sub": "glyph",
+  "tags": ["工程蓝图", "十字准星", "色卡标本", "技术海报", "雷达扫描"],
+  "summary": "把照片拆成带十字准星和连线的工程扫描图，或带刻度的小格色卡，像一张技术分析海报",
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "type": "image",
+      "target": "config",
+      "default": "/samples/sample-8.webp"
+    },
+    {
+      "key": "cell",
+      "label": "网格大小",
+      "type": "range",
+      "target": "css",
+      "min": 14,
+      "max": 44,
+      "step": 1,
+      "default": 24,
+      "unit": "px"
+    },
+    {
+      "key": "style",
+      "label": "样式",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "scan", "label": "扫描连线" },
+        { "value": "specimen", "label": "色卡标本" },
+        { "value": "reticle", "label": "线框准星" }
+      ],
+      "default": "scan"
+    },
+    {
+      "key": "density",
+      "label": "标记密度",
+      "type": "range",
+      "target": "css",
+      "min": 0.2,
+      "max": 1,
+      "step": 0.05,
+      "default": 0.65,
+      "help": "控制连线、刻度或准星的疏密"
+    },
+    {
+      "key": "colored",
+      "label": "按原图上色",
+      "type": "toggle",
+      "target": "css",
+      "default": false
+    },
+    {
+      "key": "color",
+      "label": "单色颜色",
+      "type": "color",
+      "target": "css",
+      "default": "#56b8ff",
+      "help": "关掉「按原图上色」后生效"
+    },
+    {
+      "key": "surface",
+      "label": "底色",
+      "type": "color",
+      "target": "css",
+      "default": "#07182b"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "type": "range",
+      "target": "css",
+      "min": 0.5,
+      "max": 2.2,
+      "step": 0.05,
+      "default": 1.25,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "none", "label": "静止" },
+        { "value": "sweep", "label": "扫描线掠过" },
+        { "value": "blink", "label": "标记闪烁" },
+        { "value": "reveal", "label": "进场逐格锁定" }
+      ],
+      "default": "sweep",
+      "help": "系统开了「减少动态效果」时保持静止"
+    },
+    {
+      "key": "speed",
+      "label": "动效速度",
+      "type": "range",
+      "target": "css",
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "default": 1,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    { "id": "default", "name": "工程蓝图", "values": {} },
+    {
+      "id": "specimen-sheet",
+      "name": "彩色标本册",
+      "values": {
+        "style": "specimen",
+        "colored": true,
+        "cell": 28,
+        "density": 0.75,
+        "surface": "#0e1015",
+        "contrast": 1.2,
+        "motion": "blink"
+      }
+    },
+    {
+      "id": "radar-green",
+      "name": "荧光绿雷达",
+      "values": {
+        "style": "reticle",
+        "colored": false,
+        "color": "#45f59b",
+        "surface": "#06110b",
+        "cell": 22,
+        "density": 0.7,
+        "contrast": 1.3,
+        "motion": "sweep"
+      }
+    },
+    {
+      "id": "white-draft",
+      "name": "白底测绘图",
+      "values": {
+        "style": "scan",
+        "colored": false,
+        "color": "#1a2b42",
+        "surface": "#f4f6f8",
+        "cell": 22,
+        "density": 0.65,
+        "contrast": 1.35,
+        "motion": "none"
+      }
+    }
+  ],
+  "thumb": { "mode": "live" },
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Schematic、Specimen 风格一类效果",
+    "license": "未使用其代码"
+  }
+}

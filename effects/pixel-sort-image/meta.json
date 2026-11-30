@@ -1,0 +1,174 @@
+{
+  "slug": "pixel-sort-image",
+  "name": "像素拉丝画",
+  "category": "ascii",
+  "sub": "block",
+  "tags": ["像素排序", "Pixel Sort", "故障艺术", "热成像", "故障拉丝"],
+  "summary": "把画面亮处的像素顺着同一方向拉成深浅渐变的彩色长条，像丝绸一样流淌，还能叠加信号错位感",
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "type": "image",
+      "target": "config",
+      "default": "/samples/sample-7.webp"
+    },
+    {
+      "key": "pixelSize",
+      "label": "像素大小",
+      "type": "range",
+      "target": "css",
+      "min": 1,
+      "max": 10,
+      "step": 1,
+      "default": 3,
+      "unit": "px"
+    },
+    {
+      "key": "dir",
+      "label": "拉丝方向",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "vertical", "label": "竖向倾泻" },
+        { "value": "horizontal", "label": "横向拉丝" }
+      ],
+      "default": "vertical"
+    },
+    {
+      "key": "coverage",
+      "label": "拉丝范围",
+      "type": "range",
+      "target": "css",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "default": 0.62,
+      "help": "调高后较暗的区域也会一起拉丝"
+    },
+    {
+      "key": "spanLen",
+      "label": "拉丝长度",
+      "type": "range",
+      "target": "css",
+      "min": 0.08,
+      "max": 1,
+      "step": 0.04,
+      "default": 0.44,
+      "unit": "",
+      "displayUnit": "×"
+    },
+    {
+      "key": "palette",
+      "label": "配色",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "source", "label": "原图颜色" },
+        { "value": "thermal", "label": "热成像" },
+        { "value": "neon", "label": "青粉霓虹" }
+      ],
+      "default": "source"
+    },
+    {
+      "key": "glitch",
+      "label": "信号错位",
+      "type": "range",
+      "target": "css",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "default": 0.15,
+      "help": "大于 0 时随机切出几道错位条带与红青色偏"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "type": "range",
+      "target": "css",
+      "min": 0.5,
+      "max": 2.2,
+      "step": 0.05,
+      "default": 1.2,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "none", "label": "静止" },
+        { "value": "flow", "label": "丝绸流淌" },
+        { "value": "glitchHop", "label": "信号跳动" }
+      ],
+      "default": "flow",
+      "help": "系统开了「减少动态效果」时保持静止"
+    },
+    {
+      "key": "speed",
+      "label": "动效速度",
+      "type": "range",
+      "target": "css",
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "default": 1,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    { "id": "default", "name": "高光瀑布", "values": {} },
+    {
+      "id": "silk-horiz",
+      "name": "横向丝绸",
+      "values": {
+        "dir": "horizontal",
+        "pixelSize": 2,
+        "coverage": 0.72,
+        "spanLen": 0.56,
+        "glitch": 0,
+        "contrast": 1.25,
+        "motion": "flow"
+      }
+    },
+    {
+      "id": "thermal-melt",
+      "name": "热成像拉丝",
+      "values": {
+        "palette": "thermal",
+        "dir": "vertical",
+        "pixelSize": 3,
+        "coverage": 0.68,
+        "spanLen": 0.48,
+        "glitch": 0.1,
+        "contrast": 1.3,
+        "motion": "flow"
+      }
+    },
+    {
+      "id": "signal-tear",
+      "name": "信号撕裂",
+      "values": {
+        "palette": "neon",
+        "dir": "horizontal",
+        "pixelSize": 3,
+        "coverage": 0.65,
+        "spanLen": 0.4,
+        "glitch": 0.75,
+        "contrast": 1.35,
+        "motion": "glitchHop"
+      }
+    }
+  ],
+  "thumb": { "mode": "live" },
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Pixel Sort、Digital Distortion、Thermal 风格一类效果",
+    "license": "未使用其代码"
+  }
+}

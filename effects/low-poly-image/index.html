@@ -1,0 +1,1082 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>多边形切面画</title>
+    <style>
+      :root {
+        /* ===== 可调参数（由裁缝大师写入当前值，也可手动修改） ===== */
+        --mt-bg: #0b0c12; /* 舞台页面底色 */
+        --mt-count: 850; /* 切面数量 */
+        --mt-shape: tri; /* 切面形状：tri 三角切面 / voronoi 水晶多边形 / stained 彩窗花格 */
+        --mt-adaptive: 0.75; /* 细节加密 */
+        --mt-edgeWidth: 0.6px; /* 棱线宽度 */
+        --mt-edgeColor: #12131a; /* 棱线颜色 */
+        --mt-facetPop: 0.35; /* 切面反差 */
+        --mt-contrast: 1.2; /* 对比度 */
+        --mt-motion: shimmer; /* 动效：none 静止 / shimmer 晶面呼吸 / sweep 扫光 / reveal 进场逐片拼合 */
+        --mt-speed: 1; /* 动效速度 */
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-bg);
+      }
+
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      .mt-tip {
+        position: fixed;
+        left: 14px;
+        bottom: 12px;
+        z-index: 2;
+        max-width: calc(100vw - 28px);
+        padding: 4px 10px;
+        border-radius: 4px;
+        background: rgba(10, 10, 15, 0.74);
+        color: rgba(255, 255, 255, 0.88);
+        font:
+          12px/1.5 -apple-system,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        pointer-events: none;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        canvas {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="mtCanvas" role="img" aria-label="多边形切面与彩绘花窗图片重绘画面"></canvas>
+    <div id="mtTip" class="mt-tip" hidden></div>
+    <script>
+      // 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。
+      const CONFIG = {
+        photo: '/samples/sample-3.webp', // 图片
+      };
+
+      (function () {
+        const canvas = document.getElementById('mtCanvas');
+        const ctx = canvas.getContext('2d');
+        const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+        let reduceMotion = motionQuery.matches;
+
+        let thumbScale = 1;
+        /* @mt:thumb-start */
+        if (window.__MT_ENV && window.__MT_ENV.thumb) {
+          thumbScale = 1.65;
+        }
+        /* @mt:thumb-end */
+
+        // ===== 读不到图片时的内置示意图与提示（不需要提示小字可整段删掉 showFallbackTip） =====
+        const tipEl = document.getElementById('mtTip');
+        const FALLBACK_TEXT = {
+          fileMissing:
+            '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。',
+          fileBlocked:
+            '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。',
+          webMissing: '没找到图片，现在显示的是示意图。请检查代码里的图片路径。',
+          webBlocked:
+            '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
+        };
+        function showFallbackTip(kind) {
+          if (!tipEl) return;
+          tipEl.textContent = FALLBACK_TEXT[kind] || '';
+          tipEl.hidden = !tipEl.textContent;
+        }
+        function buildDemoScene() {
+          const c = document.createElement('canvas');
+          const w = 640;
+          const h = 480;
+          c.width = w;
+          c.height = h;
+          const g = c.getContext('2d');
+          const sky = g.createLinearGradient(0, 0, 0, h * 0.68);
+          sky.addColorStop(0, '#0d1b3e');
+          sky.addColorStop(0.52, '#2d4678');
+          sky.addColorStop(1, '#f0a36a');
+          g.fillStyle = sky;
+          g.fillRect(0, 0, w, h);
+          const glow = g.createRadialGradient(w * 0.7, h * 0.25, 12, w * 0.7, h * 0.25, 120);
+          glow.addColorStop(0, 'rgba(255, 248, 220, 1)');
+          glow.addColorStop(0.35, 'rgba(255, 224, 168, 0.55)');
+          glow.addColorStop(1, 'rgba(255, 200, 140, 0)');
+          g.fillStyle = glow;
+          g.fillRect(0, 0, w, h);
+          g.fillStyle = '#fff9e2';
+          g.beginPath();
+          g.arc(w * 0.7, h * 0.25, 34, 0, Math.PI * 2);
+          g.fill();
+          const ridges = [
+            {
+              fill: '#3c4d7a',
+              pts: [
+                [0, 0.56],
+                [0.18, 0.42],
+                [0.36, 0.52],
+                [0.58, 0.34],
+                [0.82, 0.49],
+                [1, 0.41],
+              ],
+            },
+            {
+              fill: '#233054',
+              pts: [
+                [0, 0.64],
+                [0.24, 0.48],
+                [0.46, 0.6],
+                [0.72, 0.46],
+                [0.9, 0.57],
+                [1, 0.53],
+              ],
+            },
+            {
+              fill: '#12192e',
+              pts: [
+                [0, 0.7],
+                [0.15, 0.6],
+                [0.35, 0.68],
+                [0.54, 0.58],
+                [0.78, 0.67],
+                [1, 0.61],
+              ],
+            },
+          ];
+          for (const layer of ridges) {
+            g.fillStyle = layer.fill;
+            g.beginPath();
+            g.moveTo(0, h * 0.72);
+            for (const p of layer.pts) g.lineTo(p[0] * w, p[1] * h);
+            g.lineTo(w, h * 0.72);
+            g.closePath();
+            g.fill();
+          }
+          const lake = g.createLinearGradient(0, h * 0.68, 0, h);
+          lake.addColorStop(0, '#364b74');
+          lake.addColorStop(0.5, '#1b2847');
+          lake.addColorStop(1, '#0b1020');
+          g.fillStyle = lake;
+          g.fillRect(0, h * 0.68, w, h * 0.32);
+          g.fillStyle = 'rgba(255, 232, 182, 0.72)';
+          for (let i = 0; i < 14; i++) {
+            const y = h * (0.7 + i * 0.02);
+            const rw = Math.max(10, 68 - i * 3.8 + (i % 3) * 9);
+            g.fillRect(w * 0.7 - rw / 2, y, rw, 2.5);
+          }
+          g.fillStyle = '#090d18';
+          g.beginPath();
+          g.moveTo(0, h);
+          g.lineTo(0, h * 0.75);
+          g.lineTo(w * 0.28, h * 0.84);
+          g.lineTo(w * 0.36, h);
+          g.closePath();
+          g.fill();
+          for (const tx of [0.09, 0.17, 0.23]) {
+            const baseY = h * 0.83;
+            const th = tx === 0.17 ? 96 : 68;
+            g.beginPath();
+            g.moveTo(w * tx, baseY - th);
+            g.lineTo(w * tx - th * 0.28, baseY);
+            g.lineTo(w * tx + th * 0.28, baseY);
+            g.closePath();
+            g.fill();
+          }
+          return c;
+        }
+
+        // ===== 纯算法内核（来自 ascii-kernels.js） =====
+        // 内部依赖：无
+        function mulberry32(seed = 1) {
+          let a = seed >>> 0;
+          return () => {
+            a = (a + 0x6d2b79f5) | 0;
+            let t = Math.imul(a ^ (a >>> 15), a | 1);
+            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+          };
+        }
+
+        // 内部依赖：mulberry32
+        function stipplePoints(ink, w, h, opts = {}) {
+          const { count = 2000, minDist = 2.5, seed = 1 } = opts || {};
+          const total = w * h;
+          const want = count >= 1 ? Math.floor(count) : 0;
+          if (want === 0 || !(total > 0)) return new Float32Array(0);
+          const cdf = new Float64Array(total);
+          let sum = 0;
+          for (let i = 0; i < total; i++) {
+            const v = ink[i];
+            if (v > 0) sum += v < 1 ? v : 1;
+            cdf[i] = sum;
+          }
+          if (!(sum > 0)) return new Float32Array(0);
+          const md = minDist > 0 ? minDist : 0;
+          const md2 = md * md;
+          const cap =
+            md > 0 ? Math.min(want, Math.ceil((1.155 * (w + md) * (h + md)) / md2) + 16) : want;
+          const cell = md > 0 ? Math.max(md, Math.sqrt(total / 4194304)) : 1;
+          const gw = md > 0 ? Math.ceil(w / cell) : 0;
+          const gh = md > 0 ? Math.ceil(h / cell) : 0;
+          const head = new Int32Array(gw * gh).fill(-1);
+          const next = new Int32Array(cap);
+          const pts = new Float32Array(cap * 2);
+          const rand = mulberry32(seed);
+          const maxTry = cap * 8 + 1000;
+          let k = 0;
+          let fails = 0;
+          for (let tries = 0; k < cap && tries < maxTry && fails < 500; tries++) {
+            const u = rand() * sum;
+            let lo = 0;
+            let hi = total - 1;
+            while (lo < hi) {
+              const mid = (lo + hi) >>> 1;
+              if (cdf[mid] > u) hi = mid;
+              else lo = mid + 1;
+            }
+            const px = lo % w;
+            const py = (lo - px) / w;
+            fails++;
+            for (let r = 0; r < 4; r++) {
+              const x = Math.fround(r === 0 ? px + rand() : px - 1 + rand() * 3);
+              const y = Math.fround(r === 0 ? py + rand() : py - 1 + rand() * 3);
+              if (x < 0 || y < 0 || x >= w || y >= h) continue;
+              if (r > 0 && !(ink[Math.floor(y) * w + Math.floor(x)] > 0)) continue;
+              if (md > 0) {
+                const gx = Math.min(gw - 1, Math.floor(x / cell));
+                const gy = Math.min(gh - 1, Math.floor(y / cell));
+                let ok = true;
+                scan: for (let cy = Math.max(0, gy - 1); cy <= Math.min(gh - 1, gy + 1); cy++) {
+                  for (let cx = Math.max(0, gx - 1); cx <= Math.min(gw - 1, gx + 1); cx++) {
+                    for (let j = head[cy * gw + cx]; j >= 0; j = next[j]) {
+                      const dx = pts[j * 2] - x;
+                      const dy = pts[j * 2 + 1] - y;
+                      if (dx * dx + dy * dy < md2) {
+                        ok = false;
+                        break scan;
+                      }
+                    }
+                  }
+                }
+                if (!ok) continue;
+                const g = gy * gw + gx;
+                next[k] = head[g];
+                head[g] = k;
+              }
+              pts[k * 2] = x;
+              pts[k * 2 + 1] = y;
+              k++;
+              fails = 0;
+              break;
+            }
+          }
+          return pts.slice(0, k * 2);
+        }
+
+        // 内部依赖：无
+        function sobelField(luma, w, h) {
+          const total = w > 0 && h > 0 ? w * h : 0;
+          const mag = new Float32Array(total);
+          const tx = new Float32Array(total);
+          const ty = new Float32Array(total);
+          if (total === 0) return { mag, tx, ty };
+          for (let y = 0; y < h; y++) {
+            const r0 = (y > 0 ? y - 1 : 0) * w;
+            const r1 = y * w;
+            const r2 = (y < h - 1 ? y + 1 : h - 1) * w;
+            for (let x = 0; x < w; x++) {
+              const xl = x > 0 ? x - 1 : 0;
+              const xr = x < w - 1 ? x + 1 : w - 1;
+              const nw = luma[r0 + xl];
+              const nn = luma[r0 + x];
+              const ne = luma[r0 + xr];
+              const ww = luma[r1 + xl];
+              const ee = luma[r1 + xr];
+              const sw = luma[r2 + xl];
+              const ss = luma[r2 + x];
+              const se = luma[r2 + xr];
+              const gx = ne + 2 * ee + se - (nw + 2 * ww + sw);
+              const gy = sw + 2 * ss + se - (nw + 2 * nn + ne);
+              const len = Math.sqrt(gx * gx + gy * gy);
+              const i = r1 + x;
+              mag[i] = Math.min(1, len / 4);
+              if (len >= 1e-6) {
+                tx[i] = -gy / len;
+                ty[i] = gx / len;
+              }
+            }
+          }
+          return { mag, tx, ty };
+        }
+
+        // 内部依赖：无
+        function delaunayTriangulate(points) {
+          const n = points && points.length >= 6 ? Math.floor(points.length / 2) : 0;
+          if (n < 3) return new Uint32Array(0);
+          const X = new Float64Array(n + 3);
+          const Y = new Float64Array(n + 3);
+          const order = [];
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (let i = 0; i < n; i++) {
+            const x = +points[i * 2];
+            const y = +points[i * 2 + 1];
+            if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+            X[i] = x;
+            Y[i] = y;
+            order.push(i);
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+          order.sort((a, b) => X[a] - X[b] || Y[a] - Y[b] || a - b);
+          const span = Math.max(maxX - minX, maxY - minY);
+          const eps = span * 1e-7;
+          const pts = [];
+          for (const i of order) {
+            let dup = false;
+            for (let k = pts.length - 1; k >= 0 && X[pts[k]] >= X[i] - eps; k--) {
+              if (Math.abs(Y[pts[k]] - Y[i]) <= eps) {
+                dup = true;
+                break;
+              }
+            }
+            if (!dup) pts.push(i);
+          }
+          if (pts.length < 3) return new Uint32Array(0);
+          const mx = (minX + maxX) / 2;
+          const my = (minY + maxY) / 2;
+          const big = span * 1e5;
+          X[n] = mx - big * 0.8660254037844386;
+          Y[n] = my - big * 0.5;
+          X[n + 1] = mx + big * 0.8660254037844386;
+          Y[n + 1] = my - big * 0.5;
+          X[n + 2] = mx;
+          Y[n + 2] = my + big;
+          const tA = [];
+          const tB = [];
+          const tC = [];
+          const tX = [];
+          const tY = [];
+          const tR = [];
+          const tE = [];
+          const all = [tA, tB, tC, tX, tY, tR, tE];
+          const cross = (a, b, c) => {
+            const o = a < n ? a : b < n ? b : c < n ? c : a;
+            const p = o === a ? b : o === b ? c : a;
+            const q = o === a ? c : o === b ? a : b;
+            return (X[p] - X[o]) * (Y[q] - Y[o]) - (Y[p] - Y[o]) * (X[q] - X[o]);
+          };
+          const addTri = (a, b, c) => {
+            const o = a < n ? a : b < n ? b : c < n ? c : a;
+            const p = o === a ? b : o === b ? c : a;
+            const q = o === a ? c : o === b ? a : b;
+            const ax = X[o];
+            const ay = Y[o];
+            const bx = X[p] - ax;
+            const by = Y[p] - ay;
+            const cx = X[q] - ax;
+            const cy = Y[q] - ay;
+            const d = 2 * (bx * cy - by * cx);
+            const b2 = bx * bx + by * by;
+            const c2 = cx * cx + cy * cy;
+            const ux = (cy * b2 - by * c2) / d;
+            const uy = (bx * c2 - cx * b2) / d;
+            const r2 = ux * ux + uy * uy;
+            tA.push(a);
+            tB.push(b);
+            tC.push(c);
+            tX.push(ax + ux);
+            tY.push(ay + uy);
+            tR.push(r2);
+            tE.push(ax + ux + Math.sqrt(r2));
+          };
+          addTri(n, n + 1, n + 2);
+          const out = [];
+          const bad = [];
+          const edges = [];
+          let mark = new Uint8Array(64);
+          for (const v of pts) {
+            const px = X[v];
+            const py = Y[v];
+            const cnt = tA.length;
+            if (mark.length < cnt) mark = new Uint8Array(cnt * 2);
+            mark.fill(0, 0, cnt);
+            bad.length = 0;
+            for (let j = 0; j < cnt; j++) {
+              if (tE[j] < px) {
+                mark[j] = 1;
+              } else {
+                const dx = px - tX[j];
+                const dy = py - tY[j];
+                if (dx * dx + dy * dy < tR[j]) {
+                  mark[j] = 2;
+                  bad.push(j);
+                }
+              }
+            }
+            let ok = bad.length > 0;
+            while (ok) {
+              edges.length = 0;
+              for (const j of bad) edges.push(tA[j], tB[j], tB[j], tC[j], tC[j], tA[j]);
+              for (let e = 0; e < edges.length; e += 2) {
+                if (edges[e] < 0) continue;
+                for (let f = e + 2; f < edges.length; f += 2) {
+                  if (edges[f] === edges[e + 1] && edges[f + 1] === edges[e]) {
+                    edges[e] = -1;
+                    edges[f] = -1;
+                    break;
+                  }
+                }
+              }
+              let hidden = -1;
+              for (let e = 0; e < edges.length && hidden < 0; e += 2) {
+                if (edges[e] >= 0 && !(cross(edges[e], edges[e + 1], v) > 0)) hidden = e;
+              }
+              if (hidden < 0) {
+                for (let e = 0; e < edges.length && ok; e += 2) {
+                  if (edges[e] >= 0) continue;
+                  const u = edges[e + 1];
+                  let seen = false;
+                  for (let f = 0; f < edges.length && !seen; f += 2) seen = edges[f] === u;
+                  if (!seen) ok = false;
+                }
+                break;
+              }
+              const a = edges[hidden];
+              const b = edges[hidden + 1];
+              let nb = -1;
+              for (let j = 0; j < cnt && nb < 0; j++) {
+                if (mark[j] === 2) continue;
+                if (
+                  (tA[j] === b && tB[j] === a) ||
+                  (tB[j] === b && tC[j] === a) ||
+                  (tC[j] === b && tA[j] === a)
+                ) {
+                  nb = j;
+                }
+              }
+              if (nb < 0) ok = false;
+              else {
+                mark[nb] = 2;
+                bad.push(nb);
+              }
+            }
+            let m = 0;
+            for (let j = 0; j < cnt; j++) {
+              if (mark[j] === 1) {
+                if (tA[j] < n && tB[j] < n && tC[j] < n) out.push(tA[j], tB[j], tC[j]);
+                continue;
+              }
+              if (mark[j] === 2 && ok) continue;
+              if (m !== j) for (const arr of all) arr[m] = arr[j];
+              m++;
+            }
+            for (const arr of all) arr.length = m;
+            if (ok) {
+              for (let e = 0; e < edges.length; e += 2)
+                if (edges[e] >= 0) addTri(edges[e], edges[e + 1], v);
+            }
+          }
+          for (let j = 0; j < tA.length; j++) {
+            if (tA[j] < n && tB[j] < n && tC[j] < n) out.push(tA[j], tB[j], tC[j]);
+          }
+          return Uint32Array.from(out);
+        }
+
+        // 内部依赖：无
+        function hash2(x, y, seed = 0) {
+          let h = (seed | 0) ^ 0x2545f491;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          h = ((h ^ (h >>> 16)) + (x | 0)) | 0;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          h = ((h ^ (h >>> 16)) + (y | 0)) | 0;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        }
+
+        function clamp01(v) {
+          return v < 0 ? 0 : v > 1 ? 1 : v;
+        }
+
+        // ===== 参数状态（CSS 变量即时热更新） =====
+        const state = {
+          bg: '#0b0c12',
+          count: 850,
+          shape: 'tri',
+          adaptive: 0.75,
+          edgeWidth: 0.6,
+          edgeColor: '#12131a',
+          facetPop: 0.35,
+          contrast: 1.2,
+          motion: 'shimmer',
+          speed: 1,
+        };
+
+        function readCssVars() {
+          const cs = getComputedStyle(document.documentElement);
+          const num = (k, fb) => {
+            const v = parseFloat(cs.getPropertyValue(k));
+            return Number.isFinite(v) ? v : fb;
+          };
+          const str = (k, fb) => cs.getPropertyValue(k).trim() || fb;
+          state.bg = str('--mt-bg', '#0b0c12');
+          state.count = Math.max(80, Math.min(2200, Math.round(num('--mt-count', 850))));
+          state.shape = str('--mt-shape', 'tri');
+          state.adaptive = clamp01(num('--mt-adaptive', 0.75));
+          state.edgeWidth = Math.max(0, num('--mt-edgeWidth', 0.6));
+          state.edgeColor = str('--mt-edgeColor', '#12131a');
+          state.facetPop = clamp01(num('--mt-facetPop', 0.35));
+          state.contrast = num('--mt-contrast', 1.2);
+          state.motion = str('--mt-motion', 'shimmer');
+          state.speed = num('--mt-speed', 1);
+        }
+
+        // ===== 视口、边缘密度场与多边形网格缓存 =====
+        let W = 0;
+        let H = 0;
+        let dpr = 1;
+        let sourceDrawable = null;
+        let srcW = 0;
+        let srcH = 0;
+        let sw = 0;
+        let sh = 0;
+        let sampRgba = null;
+        let sampAlpha = null;
+        let edgeMag = null;
+
+        let facets = null;
+        let meshKey = '';
+        let staticCanvas = null;
+        let wirePath = null;
+        let staticKey = '';
+
+        const offCanvas = document.createElement('canvas');
+        const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+        function resizeViewport() {
+          W = Math.max(1, window.innerWidth);
+          H = Math.max(1, window.innerHeight);
+          dpr = Math.min(2, window.devicePixelRatio || 1);
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function drawCover(targetCtx, tw, th) {
+          const s = Math.max(tw / srcW, th / srcH);
+          const dw = srcW * s;
+          const dh = srcH * s;
+          targetCtx.clearRect(0, 0, tw, th);
+          targetCtx.drawImage(sourceDrawable, (tw - dw) / 2, (th - dh) / 2, dw, dh);
+        }
+
+        function resample() {
+          if (!sourceDrawable || W < 1 || H < 1) return false;
+          sw = Math.max(48, Math.min(320, Math.round(W / 4)));
+          sh = Math.max(36, Math.min(220, Math.round(H / 4)));
+
+          offCanvas.width = sw;
+          offCanvas.height = sh;
+          drawCover(offCtx, sw, sh);
+
+          let data;
+          try {
+            data = offCtx.getImageData(0, 0, sw, sh).data;
+          } catch {
+            return false;
+          }
+
+          const total = sw * sh;
+          sampRgba = new Uint8ClampedArray(data);
+          sampAlpha = new Uint8Array(total);
+          const luma = new Float32Array(total);
+          for (let i = 0; i < total; i++) {
+            const o = i * 4;
+            sampAlpha[i] = data[o + 3] >= 64 ? 1 : 0;
+            luma[i] = (0.2126 * data[o] + 0.7152 * data[o + 1] + 0.0722 * data[o + 2]) / 255;
+          }
+          edgeMag = sobelField(luma, sw, sh).mag;
+          meshKey = '';
+          staticKey = '';
+          return true;
+        }
+
+        // 在屏幕坐标采样颜色与透明度
+        function sampleColorAt(px, py) {
+          const gx = Math.min(sw - 1, Math.max(0, Math.round((px / W) * (sw - 1))));
+          const gy = Math.min(sh - 1, Math.max(0, Math.round((py / H) * (sh - 1))));
+          const idx = gy * sw + gx;
+          const o = idx * 4;
+          return [sampRgba[o], sampRgba[o + 1], sampRgba[o + 2], sampAlpha[idx]];
+        }
+
+        // 计算有界外接圆心与重心的混合对偶点：正三角形处贴近 Voronoi 晶界，极扁三角形处回到重心避免飞逸自交
+        function computeBoundedDual(x0, y0, x1, y1, x2, y2) {
+          const gx = (x0 + x1 + x2) / 3;
+          const gy = (y0 + y1 + y2) / 3;
+          const bx = x1 - x0;
+          const by = y1 - y0;
+          const cx = x2 - x0;
+          const cy = y2 - y0;
+          const d = 2 * (bx * cy - by * cx);
+          if (Math.abs(d) < 1e-4) return [gx, gy];
+          const b2 = bx * bx + by * by;
+          const c2 = cx * cx + cy * cy;
+          const ux = x0 + (cy * b2 - by * c2) / d;
+          const uy = y0 + (bx * c2 - cx * b2) / d;
+          const maxR = Math.sqrt(Math.max(b2, c2, (bx - cx) * (bx - cx) + (by - cy) * (by - cy))) * 0.55;
+          const dx = ux - gx;
+          const dy = uy - gy;
+          const dist = Math.hypot(dx, dy);
+          if (dist > maxR && dist > 1e-5) {
+            const k = maxR / dist;
+            return [gx + dx * k, gy + dy * k];
+          }
+          return [ux, uy];
+        }
+
+        // 构建多边形几何网格（只在窗口尺寸、图片、切面数量、形状或细节加密变化时重算）
+        function ensureMesh() {
+          const effCount = Math.max(
+            60,
+            Math.round(state.count / (thumbScale > 1 ? 2.1 : 1)),
+          );
+          const key = [W, H, effCount, state.shape, state.adaptive.toFixed(2)].join('|');
+          if (key === meshKey && facets) return;
+          meshKey = key;
+          staticKey = '';
+
+          const total = sw * sh;
+          const ink = new Float32Array(total);
+          const adp = state.adaptive;
+          for (let i = 0; i < total; i++) {
+            const edgeBoost = 0.05 + 0.95 * Math.pow(edgeMag[i], 0.68);
+            ink[i] = (1 - adp) * 0.5 + adp * edgeBoost;
+          }
+
+          const avgSpacing = Math.sqrt((sw * sh) / effCount);
+          const minDist = Math.max(1.2, avgSpacing * (0.58 - adp * 0.28));
+          const seedPts = stipplePoints(ink, sw, sh, {
+            count: effCount,
+            minDist,
+            seed: 37,
+          });
+
+          const sx = W / sw;
+          const sy = H / sh;
+          const coords = [];
+          for (let i = 0; i < seedPts.length; i += 2) {
+            coords.push(seedPts[i] * sx, seedPts[i + 1] * sy);
+          }
+
+          // 外周补一圈屏幕边界与外扩哨兵点，保证四角与边缘 100% 严密铺满且内部 Voronoi 晶胞全部闭合
+          const cellSpan = Math.max(24, Math.sqrt((W * H) / effCount));
+          const nx = Math.max(4, Math.ceil(W / cellSpan));
+          const ny = Math.max(3, Math.ceil(H / cellSpan));
+          const innerCount = coords.length / 2;
+
+          for (let i = 0; i <= nx; i++) {
+            const px = (i / nx) * W;
+            coords.push(px, 0, px, H);
+          }
+          for (let j = 1; j < ny; j++) {
+            const py = (j / ny) * H;
+            coords.push(0, py, W, py);
+          }
+          if (state.shape !== 'tri') {
+            const pad = cellSpan * 1.35;
+            for (let i = -1; i <= nx + 1; i++) {
+              const px = (i / nx) * W;
+              coords.push(px, -pad, px, H + pad);
+            }
+            for (let j = 0; j <= ny; j++) {
+              const py = (j / ny) * H;
+              coords.push(-pad, py, W + pad, py);
+            }
+          }
+
+          const flatPts = new Float32Array(coords);
+          const tris = delaunayTriangulate(flatPts);
+          const list = [];
+
+          if (state.shape === 'tri') {
+            for (let i = 0; i < tris.length; i += 3) {
+              const a = tris[i] * 2;
+              const b = tris[i + 1] * 2;
+              const c = tris[i + 2] * 2;
+              const x0 = flatPts[a];
+              const y0 = flatPts[a + 1];
+              const x1 = flatPts[b];
+              const y1 = flatPts[b + 1];
+              const x2 = flatPts[c];
+              const y2 = flatPts[c + 1];
+              const cx = (x0 + x1 + x2) / 3;
+              const cy = (y0 + y1 + y2) / 3;
+              const s0 = sampleColorAt(cx, cy);
+              if (!s0[3]) continue;
+              const s1 = sampleColorAt((cx + x0) * 0.5, (cy + y0) * 0.5);
+              const s2 = sampleColorAt((cx + x1) * 0.5, (cy + y1) * 0.5);
+              const r = (s0[0] * 2 + s1[0] + s2[0]) * 0.25;
+              const g = (s0[1] * 2 + s1[1] + s2[1]) * 0.25;
+              const bl = (s0[2] * 2 + s1[2] + s2[2]) * 0.25;
+              const tilt = hash2(i, tris[i], 61) * 2 - 1;
+              list.push({
+                verts: new Float32Array([x0, y0, x1, y1, x2, y2]),
+                cx,
+                cy,
+                r,
+                g,
+                b: bl,
+                tilt,
+                phase: hash2(tris[i], tris[i + 1], 97),
+              });
+            }
+          } else {
+            // 对偶多边形（水晶多边形 / 彩窗花格）：围绕每个种子的关联三角形对偶点按极角逆时针连成晶胞
+            const triCount = tris.length / 3;
+            const dualX = new Float32Array(triCount);
+            const dualY = new Float32Array(triCount);
+            const vertTris = Array.from({ length: flatPts.length / 2 }, () => []);
+
+            for (let t = 0; t < triCount; t++) {
+              const i0 = tris[t * 3];
+              const i1 = tris[t * 3 + 1];
+              const i2 = tris[t * 3 + 2];
+              const d = computeBoundedDual(
+                flatPts[i0 * 2],
+                flatPts[i0 * 2 + 1],
+                flatPts[i1 * 2],
+                flatPts[i1 * 2 + 1],
+                flatPts[i2 * 2],
+                flatPts[i2 * 2 + 1],
+              );
+              dualX[t] = d[0];
+              dualY[t] = d[1];
+              vertTris[i0].push(t);
+              vertTris[i1].push(t);
+              vertTris[i2].push(t);
+            }
+
+            // 覆盖全部内部种子与屏幕四边锚点，剔除最外圈哨兵点
+            const limitV = innerCount + (nx + 1) * 2 + Math.max(0, ny - 1) * 2;
+            for (let v = 0; v < limitV; v++) {
+              const ring = vertTris[v];
+              if (!ring || ring.length < 3) continue;
+              const px = flatPts[v * 2];
+              const py = flatPts[v * 2 + 1];
+              const sc = sampleColorAt(px, py);
+              if (!sc[3]) continue;
+
+              ring.sort(
+                (ta, tb) =>
+                  Math.atan2(dualY[ta] - py, dualX[ta] - px) -
+                  Math.atan2(dualY[tb] - py, dualX[tb] - px),
+              );
+              const verts = new Float32Array(ring.length * 2);
+              for (let k = 0; k < ring.length; k++) {
+                const t = ring[k];
+                verts[k * 2] = dualX[t];
+                verts[k * 2 + 1] = dualY[t];
+              }
+              list.push({
+                verts,
+                cx: px,
+                cy: py,
+                r: sc[0],
+                g: sc[1],
+                b: sc[2],
+                tilt: hash2(v, ring.length, 61) * 2 - 1,
+                phase: hash2(v, 13, 97),
+              });
+            }
+          }
+
+          // 按从左上到右下混洗排序，使进场拼合既有方向推进又有晶面错落感
+          list.sort((a, b) => a.cx / W + a.cy / H + a.phase * 0.45 - (b.cx / W + b.cy / H + b.phase * 0.45));
+          facets = list;
+        }
+
+        function computeFacetColor(f, extraLift) {
+          const c = state.contrast;
+          const isStained = state.shape === 'stained';
+          const avg = (f.r + f.g + f.b) / 3;
+          const sat = isStained ? 1.38 : 1.1;
+          const pop = f.tilt * state.facetPop * 0.22 + extraLift;
+          const cr = Math.round(
+            clamp01(((avg + (f.r - avg) * sat) / 255 - 0.5) * c + 0.5 + pop) * 255,
+          );
+          const cg = Math.round(
+            clamp01(((avg + (f.g - avg) * sat) / 255 - 0.5) * c + 0.5 + pop) * 255,
+          );
+          const cb = Math.round(
+            clamp01(((avg + (f.b - avg) * sat) / 255 - 0.5) * c + 0.5 + pop) * 255,
+          );
+          return 'rgb(' + cr + ',' + cg + ',' + cb + ')';
+        }
+
+        // 预烘焙静态切面底图与单条合并棱线 Path2D，使呼吸与扫光动画每帧仅需重画少量闪光晶面
+        function ensureStaticBake() {
+          ensureMesh();
+          const key = [
+            meshKey,
+            state.bg,
+            state.edgeWidth.toFixed(2),
+            state.edgeColor,
+            state.facetPop.toFixed(2),
+            state.contrast.toFixed(2),
+          ].join('|');
+          if (key === staticKey && staticCanvas) return;
+          staticKey = key;
+
+          if (!staticCanvas) staticCanvas = document.createElement('canvas');
+          staticCanvas.width = canvas.width;
+          staticCanvas.height = canvas.height;
+          const sg = staticCanvas.getContext('2d');
+          sg.setTransform(dpr, 0, 0, dpr, 0, 0);
+          sg.fillStyle = state.bg;
+          sg.fillRect(0, 0, W, H);
+          sg.lineJoin = 'bevel';
+
+          const allEdges = new Path2D();
+          const seamless = state.edgeWidth <= 0.01;
+
+          for (let i = 0; i < facets.length; i++) {
+            const f = facets[i];
+            const v = f.verts;
+            const col = computeFacetColor(f, 0);
+            sg.fillStyle = col;
+            sg.beginPath();
+            sg.moveTo(v[0], v[1]);
+            for (let k = 2; k < v.length; k += 2) sg.lineTo(v[k], v[k + 1]);
+            sg.closePath();
+            sg.fill();
+            if (seamless) {
+              // 无框模式同色微描边消除抗锯齿细缝
+              sg.strokeStyle = col;
+              sg.lineWidth = 0.75;
+              sg.stroke();
+            } else {
+              allEdges.moveTo(v[0], v[1]);
+              for (let k = 2; k < v.length; k += 2) allEdges.lineTo(v[k], v[k + 1]);
+              allEdges.closePath();
+            }
+          }
+
+          if (!seamless) {
+            sg.strokeStyle = state.edgeColor;
+            sg.lineWidth = state.edgeWidth * (thumbScale > 1 ? 1.2 : 1);
+            sg.stroke(allEdges);
+          }
+          wirePath = seamless ? null : allEdges;
+        }
+
+        // ===== 重绘层 =====
+        function renderGrid(now, animStart) {
+          ctx.fillStyle = state.bg;
+          ctx.fillRect(0, 0, W, H);
+          if (!sampRgba) return true;
+
+          ensureStaticBake();
+          const motion = reduceMotion ? 'none' : state.motion;
+          const t = ((now - animStart) / 1000) * state.speed;
+          const revealDur = 1450 / Math.max(0.3, state.speed);
+          const revealProg = motion === 'reveal' ? clamp01((now - animStart) / revealDur) : 1;
+
+          if (motion === 'reveal' && revealProg < 1) {
+            const drawN = Math.ceil(facets.length * revealProg);
+            const revEdges = wirePath ? new Path2D() : null;
+            const seamless = !wirePath;
+            for (let i = 0; i < drawN; i++) {
+              const f = facets[i];
+              const v = f.verts;
+              const col = computeFacetColor(f, 0);
+              ctx.fillStyle = col;
+              ctx.beginPath();
+              ctx.moveTo(v[0], v[1]);
+              for (let k = 2; k < v.length; k += 2) ctx.lineTo(v[k], v[k + 1]);
+              ctx.closePath();
+              ctx.fill();
+              if (seamless) {
+                ctx.strokeStyle = col;
+                ctx.lineWidth = 0.75;
+                ctx.stroke();
+              } else {
+                revEdges.moveTo(v[0], v[1]);
+                for (let k = 2; k < v.length; k += 2) revEdges.lineTo(v[k], v[k + 1]);
+                revEdges.closePath();
+              }
+            }
+            if (revEdges) {
+              ctx.strokeStyle = state.edgeColor;
+              ctx.lineWidth = state.edgeWidth * (thumbScale > 1 ? 1.2 : 1);
+              ctx.lineJoin = 'bevel';
+              ctx.stroke(revEdges);
+            }
+            return false;
+          }
+
+          // 先贴静态预烘焙底图
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(staticCanvas, 0, 0);
+          ctx.restore();
+
+          if (motion === 'shimmer' || motion === 'sweep') {
+            // 只挑当前受光高光区的少量切面叠加晶面折射亮光，再盖回铅条棱线
+            const sweepPos = ((t * 0.38) % 1.5) - 0.25;
+            const glintLow = new Path2D();
+            const glintHigh = new Path2D();
+            let hasLow = false;
+            let hasHigh = false;
+
+            for (let i = 0; i < facets.length; i++) {
+              const f = facets[i];
+              let glow = 0;
+              if (motion === 'shimmer') {
+                const s = Math.sin(t * 2.4 + f.phase * 12.566);
+                if (s > 0.72) glow = (s - 0.72) / 0.28;
+              } else {
+                const d = Math.abs((f.cx / W) * 0.65 + (f.cy / H) * 0.35 - sweepPos);
+                if (d < 0.13) glow = 1 - d / 0.13;
+              }
+              if (glow <= 0.05) continue;
+              const target = glow > 0.55 ? glintHigh : glintLow;
+              if (glow > 0.55) hasHigh = true;
+              else hasLow = true;
+              const v = f.verts;
+              target.moveTo(v[0], v[1]);
+              for (let k = 2; k < v.length; k += 2) target.lineTo(v[k], v[k + 1]);
+              target.closePath();
+            }
+
+            if (hasLow) {
+              ctx.fillStyle = 'rgba(255,255,255,0.11)';
+              ctx.fill(glintLow);
+            }
+            if (hasHigh) {
+              ctx.fillStyle = 'rgba(255,255,255,0.24)';
+              ctx.fill(glintHigh);
+            }
+            if (wirePath && (hasLow || hasHigh)) {
+              ctx.strokeStyle = state.edgeColor;
+              ctx.lineWidth = state.edgeWidth * (thumbScale > 1 ? 1.2 : 1);
+              ctx.lineJoin = 'bevel';
+              ctx.stroke(wirePath);
+            }
+          }
+
+          if (motion === 'none') return true;
+          if (motion === 'reveal' && revealProg >= 1) return true;
+          return false;
+        }
+
+        // ===== 渲染调度（静止零开销，动画约 30 帧/秒，后台暂停） =====
+        let rafId = 0;
+        let lastFrame = 0;
+        let animStart = performance.now();
+        let dirty = true;
+
+        function tick(now) {
+          rafId = 0;
+          if (document.hidden) return;
+          if (!dirty && now - lastFrame < (thumbScale > 1 ? 85 : 32)) {
+            rafId = requestAnimationFrame(tick);
+            return;
+          }
+          dirty = false;
+          lastFrame = now;
+          const settled = renderGrid(now, animStart);
+          if (!settled) rafId = requestAnimationFrame(tick);
+        }
+
+        function scheduleDraw() {
+          dirty = true;
+          if (!rafId && !document.hidden) rafId = requestAnimationFrame(tick);
+        }
+
+        // ===== 启动与监听 =====
+        readCssVars();
+        resizeViewport();
+        ctx.fillStyle = state.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        let prevMotion = state.motion;
+        new MutationObserver(() => {
+          readCssVars();
+          if (state.motion !== prevMotion) {
+            prevMotion = state.motion;
+            animStart = performance.now();
+          }
+          scheduleDraw();
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+
+        window.addEventListener('resize', () => {
+          resizeViewport();
+          if (sourceDrawable) resample();
+          scheduleDraw();
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = 0;
+          } else {
+            scheduleDraw();
+          }
+        });
+
+        motionQuery.addEventListener('change', (e) => {
+          reduceMotion = e.matches;
+          scheduleDraw();
+        });
+
+        function applyFallback(kind) {
+          const demo = buildDemoScene();
+          sourceDrawable = demo;
+          srcW = demo.width;
+          srcH = demo.height;
+          showFallbackTip(kind);
+          resample();
+          animStart = performance.now();
+          scheduleDraw();
+        }
+
+        const isFile = location.protocol === 'file:';
+        const img = new Image();
+        img.onload = () => {
+          sourceDrawable = img;
+          srcW = img.naturalWidth || img.width;
+          srcH = img.naturalHeight || img.height;
+          if (!resample()) {
+            applyFallback(isFile ? 'fileBlocked' : 'webBlocked');
+            return;
+          }
+          animStart = performance.now();
+          scheduleDraw();
+        };
+        img.onerror = () => {
+          applyFallback(isFile ? 'fileMissing' : 'webMissing');
+        };
+        img.src = CONFIG.photo;
+      })();
+    </script>
+  </body>
+</html>
