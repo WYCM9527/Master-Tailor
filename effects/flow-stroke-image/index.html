@@ -92,7 +92,7 @@
             '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
         };
         function showFallbackTip(kind) {
-          if (!tipEl) return;
+          if (!tipEl || thumbScale > 1) return;
           tipEl.textContent = FALLBACK_TEXT[kind] || '';
           tipEl.hidden = !tipEl.textContent;
         }
@@ -457,6 +457,7 @@
             state.density.toFixed(2),
             state.brush,
             state.length.toFixed(1),
+            state.width.toFixed(1),
             state.swirl.toFixed(2),
             state.contrast.toFixed(2),
           ].join('|');
@@ -470,7 +471,9 @@
           const cols = Math.max(4, Math.ceil(W / spacing));
           const rows = Math.max(4, Math.ceil(H / spacing));
           const strokeLen =
-            (state.brush === 'pointil' ? state.length * 0.58 : state.length) * thumbScale;
+            (state.brush === 'pointil'
+              ? Math.max(state.width * 2.4, state.length * 0.65)
+              : state.length) * thumbScale;
           const segStep = strokeLen / 4;
           const contrast = state.contrast;
           const list = [];
@@ -543,18 +546,13 @@
               const qr = Math.min(255, Math.round(cr / 28) * 28);
               const qg = Math.min(255, Math.round(cg / 28) * 28);
               const qb = Math.min(255, Math.round(cb / 28) * 28);
-              const hr = Math.min(255, qr + 40);
-              const hg = Math.min(255, qg + 38);
-              const hb = Math.min(255, qb + 34);
 
               list.push({
                 pts,
                 color: 'rgb(' + qr + ',' + qg + ',' + qb + ')',
-                ridge: 'rgba(' + hr + ',' + hg + ',' + hb + ',0.52)',
                 lum,
                 edge: edgeTang.mag[idx],
                 phase: hash2(rx, ry, 71),
-                wScale: 0.85 + hash2(rx, ry, 89) * 0.3,
               });
             }
           }

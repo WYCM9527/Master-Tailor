@@ -59,7 +59,7 @@
     </style>
   </head>
   <body>
-    <canvas id="mtCanvas" role="img" aria-label="双色孔版油印图片重绘画面"></canvas>
+    <canvas id="mtCanvas" role="img" aria-label="双色油印图片重绘画面"></canvas>
     <div id="mtTip" class="mt-tip" hidden></div>
     <script>
       // 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。
@@ -92,7 +92,7 @@
             '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
         };
         function showFallbackTip(kind) {
-          if (!tipEl) return;
+          if (!tipEl || thumbScale > 1) return;
           tipEl.textContent = FALLBACK_TEXT[kind] || '';
           tipEl.hidden = !tipEl.textContent;
         }
@@ -371,7 +371,8 @@
         }
 
         // 生成第 frameIdx 套孔版颗粒种子下的暗部印版与亮部印版
-        function getOrBuildPlatePair(frameIdx) {
+        function getOrBuildPlatePair(frameIdx, motion) {
+          const effGrain = motion === 'shimmer' ? Math.max(0.16, state.grain) : state.grain;
           const curKey = [
             pw,
             ph,
@@ -379,7 +380,7 @@
             state.lightInk,
             state.paper,
             state.density.toFixed(3),
-            state.grain.toFixed(3),
+            effGrain.toFixed(3),
             state.contrast.toFixed(3),
           ].join('|');
           if (curKey !== plateCacheKey) {
@@ -412,7 +413,7 @@
           const darkPaper = paperLum < 0.35;
           const contrast = state.contrast;
           const density = state.density;
-          const grain = state.grain;
+          const grain = effGrain;
           const seedA = 101 + frameIdx * 37;
           const seedB = 211 + frameIdx * 53;
 
@@ -428,22 +429,31 @@
               const b = srcRgba[o + 2];
               const rawL = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
               const L = clamp01((rawL - 0.5) * contrast + 0.5);
-              // 深色底纸时按正片规则把光亮处印实、暗处露底
-              const tone = darkPaper ? 1 - L : L;
               const warmth = clamp01(0.5 + (r - b) / 340);
 
-              // 第一鼓（暗部主轮廓版）：承载重暗部与中暗调结构，亮处收干净露纸
-              let cov1 =
-                Math.pow(clamp01((0.86 - tone) / 0.86), 1.28) *
-                (0.84 + 0.3 * (1 - warmth)) *
-                density;
-              // 第二鼓（中亮套色版）：承载中间调与暖色面块，高光留白露纸，与第一鼓交界自然混出第三色
-              const midCurve = Math.sin(clamp01((tone - 0.08) / 0.82) * Math.PI);
-              const highFade = clamp01((0.9 - tone) / 0.24);
-              let cov2 =
-                (midCurve * 0.62 + warmth * (1 - Math.abs(tone - 0.5)) * 0.44) *
-                highFade *
-                density;
+              let cov1;
+              let cov2;
+              if (darkPaper) {
+                // 深色底纸（滤色叠印）：暗部留空露深底，中暗调铺暗部墨色，高光亮部铺满亮部墨色保持正片
+                const midBand = Math.sin(clamp01((L - 0.08) / 0.76) * Math.PI);
+                cov1 = midBand * (0.68 + 0.28 * (1 - warmth)) * density;
+                cov2 =
+                  Math.pow(clamp01((L - 0.2) / 0.76), 1.15) *
+                  (0.76 + 0.28 * warmth) *
+                  density;
+              } else {
+                // 浅色底纸（正片叠底）：第一鼓承载暗部主轮廓，第二鼓承载中间调与暖色面块，高光留白露纸
+                cov1 =
+                  Math.pow(clamp01((0.86 - L) / 0.86), 1.28) *
+                  (0.84 + 0.3 * (1 - warmth)) *
+                  density;
+                const midCurve = Math.sin(clamp01((L - 0.08) / 0.82) * Math.PI);
+                const highFade = clamp01((0.9 - L) / 0.24);
+                cov2 =
+                  (midCurve * 0.62 + warmth * (1 - Math.abs(L - 0.5)) * 0.44) *
+                  highFade *
+                  density;
+              }
 
               cov1 = clamp01(cov1);
               cov2 = clamp01(cov2);
@@ -494,26 +504,26 @@
           const motion = reduceMotion ? 'none' : state.motion;
           const t = ((now - animStart) / 1000) * state.speed;
           const frameIdx = motion === 'shimmer' ? Math.floor(t * 6.5) & 3 : 0;
-          const pair = getOrBuildPlatePair(frameIdx);
+          const pair = getOrBuildPlatePair(frameIdx, motion);
 
           // 铺棉纸肌理底
           ctx.save();
           ctx.imageSmoothingEnabled = false;
           ctx.drawImage(paperCanvas, 0, 0, W, H);
 
-          // 计算套印错位偏移（两鼓反向错开合计 state.misalign 像素，微晃时叠加平滑手印摆动）
+          // 计算套印错位偏移（pad 按最大振幅恒定计算，避免最近邻放大下帧间阶跃跳框）
           const baseShift = state.misalign * thumbScale;
+          const amp = motion === 'jitter' ? Math.max(1.2, state.misalign * 0.26 + 1.1) * thumbScale : 0;
           let wx = 0;
           let wy = 0;
           if (motion === 'jitter') {
-            const amp = Math.max(1.2, state.misalign * 0.26 + 1.1) * thumbScale;
             wx = (Math.sin(t * 2.3) * 0.65 + Math.cos(t * 3.7) * 0.35) * amp;
             wy = (Math.cos(t * 1.9) * 0.65 + Math.sin(t * 3.1) * 0.35) * amp;
           }
 
           const dx = baseShift * 0.86 + wx;
           const dy = baseShift * 0.5 + wy;
-          const pad = Math.ceil(Math.abs(dx) + Math.abs(dy) + 4);
+          const pad = Math.ceil(baseShift * 1.36 + amp * 2 + 4);
 
           // 浅底用正片叠底模拟真实油墨减法叠印（交界自然混出第三色），深底用滤色保证正片可读
           ctx.globalCompositeOperation = pair.darkPaper ? 'screen' : 'multiply';

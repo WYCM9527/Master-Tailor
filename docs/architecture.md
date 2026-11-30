@@ -1,6 +1,6 @@
 # 站点架构
 
-> 更新：2026-11-30。给第一次接手站点代码的人：数据从哪来、怎么变成页面、怎么打包。效果本身的**作者契约**在 [README](../README.md#作者契约新增效果必读)，这里不重复。
+> 更新：2026-12-01。给第一次接手站点代码的人：数据从哪来、怎么变成页面、怎么打包。效果本身的**作者契约**在 [README](../README.md#作者契约新增效果必读)，这里不重复。
 
 ## 一句话
 
@@ -58,7 +58,7 @@ src/engine/bakeCode.ts ── 参数值写进 :root 的 --mt-* 与 const CONFIG 
 
 - **light-meta 插件**：`load` 钩子拦截 `effects/*/meta.json?light`，返回删掉 `params / presets` 的 JSON（`moduleType: 'json'`）。带 query 的 id 与全量 `meta.json` 是两个模块，可分别落到首包与效果包；文件路径相同，开发服务器改 meta 时两者同时失效。
 - **advancedChunks 分组**：`effects/<slug>/meta.json`、`index.html?raw`、`prompt.md?raw` 合成一个 chunk `assets/effects/<slug>-[hash].js`（平均约 8 KB）。
-- **首包构成**（2026-11-30）：687 KB / 203 KB gzip（含 React + Router 与 322 条索引与加载表）。`chunkSizeWarningLimit: 700` 是哨兵——效果源码或全量 meta 若再被内联进首包，构建会重新告警。
+- **首包构成**（2026-12-01）：696 KB / 205 KB gzip（含 React + Router 与 330 条索引与加载表）。`chunkSizeWarningLimit: 700` 是哨兵——效果源码或全量 meta 若再被内联进首包，构建会重新告警。
 - **base 路径**：`base: process.env.BASE_PATH || '/'`。子路径部署时 Vite 处理 `index.html` / CSS 里的绝对引用；JS 与 `srcdoc` 里的 `/samples/…`、`/fonts/fonts.css` 由 `withBase()` 与 `bakeCode({ baseUrl })` 改写（`srcdoc` 文档里的绝对路径按父页面 origin 解析，不会自动带子路径）。导出代码与 prompt 只写占位路径，与 base 无关。
 - **`pnpm build`** = `validate`（prebuild）→ `tsc -b` → `vite build` → `scripts/build-prompts.ts` 输出给 AI 抓取的静态端点（默认参数、深色底）：`dist/prompts/<slug>.md`（附参考代码）、`dist/code/<slug>.html`（单文件参考实现）、`dist/meta/<slug>.json`（参数表 + 端点）、`dist/prompts/index.json` 与 `dist/llms.txt`（目录）；地址前缀取环境变量 `SITE_URL`（CI 与服务器 deploy.conf 各设自己的站点地址）。
 

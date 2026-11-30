@@ -7,7 +7,7 @@
     <style>
       :root {
         /* ===== 可调参数（由裁缝大师写入当前值，也可手动修改） ===== */
-        --mt-bg: #0b0c12; /* 舞台页面底色 */
+        --mt-bg: #0b0c12; /* 画布与页面底色 */
         --mt-count: 850; /* 切面数量 */
         --mt-shape: tri; /* 切面形状：tri 三角切面 / voronoi 水晶多边形 / stained 彩窗花格 */
         --mt-adaptive: 0.75; /* 细节加密 */
@@ -59,7 +59,7 @@
     </style>
   </head>
   <body>
-    <canvas id="mtCanvas" role="img" aria-label="多边形切面与彩绘花窗图片重绘画面"></canvas>
+    <canvas id="mtCanvas" role="img" aria-label="多边形切面图片重绘画面"></canvas>
     <div id="mtTip" class="mt-tip" hidden></div>
     <script>
       // 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。
@@ -92,7 +92,7 @@
             '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
         };
         function showFallbackTip(kind) {
-          if (!tipEl) return;
+          if (!tipEl || thumbScale > 1) return;
           tipEl.textContent = FALLBACK_TEXT[kind] || '';
           tipEl.hidden = !tipEl.textContent;
         }

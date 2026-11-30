@@ -92,7 +92,7 @@
             '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
         };
         function showFallbackTip(kind) {
-          if (!tipEl) return;
+          if (!tipEl || thumbScale > 1) return;
           tipEl.textContent = FALLBACK_TEXT[kind] || '';
           tipEl.hidden = !tipEl.textContent;
         }
@@ -621,9 +621,29 @@
                     Math.max(0, Math.round((segs[i + 1] + segs[i + 3]) * 0.5)),
                   );
                   if (!rawAlpha[my * fw + mx]) continue;
-                  const j = tremorStep ? (hash2(mx, my, tremorStep) - 0.5) * 1.15 : 0;
-                  maskCtx.moveTo(segs[i] * sx + j, segs[i + 1] * sy - j);
-                  maskCtx.lineTo(segs[i + 2] * sx + j, segs[i + 3] * sy - j);
+                  const x1 = segs[i] * sx;
+                  const y1 = segs[i + 1] * sy;
+                  const x2 = segs[i + 2] * sx;
+                  const y2 = segs[i + 3] * sy;
+                  if (tremorStep) {
+                    const jx1 =
+                      Math.sin(x1 * 0.085 + tremorStep * 2.1) * 0.65 +
+                      Math.cos(y1 * 0.11 - tremorStep * 1.7) * 0.45;
+                    const jy1 =
+                      Math.cos(x1 * 0.095 - tremorStep * 2.3) * 0.65 +
+                      Math.sin(y1 * 0.08 + tremorStep * 1.9) * 0.45;
+                    const jx2 =
+                      Math.sin(x2 * 0.085 + tremorStep * 2.1) * 0.65 +
+                      Math.cos(y2 * 0.11 - tremorStep * 1.7) * 0.45;
+                    const jy2 =
+                      Math.cos(x2 * 0.095 - tremorStep * 2.3) * 0.65 +
+                      Math.sin(y2 * 0.08 + tremorStep * 1.9) * 0.45;
+                    maskCtx.moveTo(x1 + jx1, y1 + jy1);
+                    maskCtx.lineTo(x2 + jx2, y2 + jy2);
+                  } else {
+                    maskCtx.moveTo(x1, y1);
+                    maskCtx.lineTo(x2, y2);
+                  }
                 }
               }
               maskCtx.stroke();
@@ -638,7 +658,7 @@
             ctx.drawImage(maskCanvas, 0, 0);
             ctx.restore();
           } else {
-            // 单色测绘等高线 / 钞票主轮廓雕版线：合并为首曲线与计曲线两次批量描边，软件渲染也极速流畅
+            // 单色测绘等高线 / 钞票主轮廓雕版线：合并为首曲线与计曲线两次批量描边，共享端点连续微抖不断裂
             const minorPath = new Path2D();
             const majorPath = new Path2D();
             for (let k = 0; k < contours.length; k++) {
@@ -651,10 +671,29 @@
                 const idx =
                   Math.min(fh - 1, Math.max(0, my)) * fw + Math.min(fw - 1, Math.max(0, mx));
                 if (!rawAlpha[idx]) continue;
-                const jx = tremorStep ? (hash2(mx, my, tremorStep) - 0.5) * 1.15 : 0;
-                const jy = tremorStep ? (hash2(my, mx, tremorStep + 19) - 0.5) * 1.15 : 0;
-                target.moveTo(segs[i] * sx + jx, segs[i + 1] * sy + jy);
-                target.lineTo(segs[i + 2] * sx + jx, segs[i + 3] * sy + jy);
+                const x1 = segs[i] * sx;
+                const y1 = segs[i + 1] * sy;
+                const x2 = segs[i + 2] * sx;
+                const y2 = segs[i + 3] * sy;
+                if (tremorStep) {
+                  const jx1 =
+                    Math.sin(x1 * 0.085 + tremorStep * 2.1) * 0.65 +
+                    Math.cos(y1 * 0.11 - tremorStep * 1.7) * 0.45;
+                  const jy1 =
+                    Math.cos(x1 * 0.095 - tremorStep * 2.3) * 0.65 +
+                    Math.sin(y1 * 0.08 + tremorStep * 1.9) * 0.45;
+                  const jx2 =
+                    Math.sin(x2 * 0.085 + tremorStep * 2.1) * 0.65 +
+                    Math.cos(y2 * 0.11 - tremorStep * 1.7) * 0.45;
+                  const jy2 =
+                    Math.cos(x2 * 0.095 - tremorStep * 2.3) * 0.65 +
+                    Math.sin(y2 * 0.08 + tremorStep * 1.9) * 0.45;
+                  target.moveTo(x1 + jx1, y1 + jy1);
+                  target.lineTo(x2 + jx2, y2 + jy2);
+                } else {
+                  target.moveTo(x1, y1);
+                  target.lineTo(x2, y2);
+                }
               }
             }
             ctx.save();

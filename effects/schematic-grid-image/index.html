@@ -59,7 +59,7 @@
     </style>
   </head>
   <body>
-    <canvas id="mtCanvas" role="img" aria-label="工程蓝图与色卡标本图片重绘画面"></canvas>
+    <canvas id="mtCanvas" role="img" aria-label="工程蓝图图片重绘画面"></canvas>
     <div id="mtTip" class="mt-tip" hidden></div>
     <script>
       // 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。
@@ -92,7 +92,7 @@
             '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
         };
         function showFallbackTip(kind) {
-          if (!tipEl) return;
+          if (!tipEl || thumbScale > 1) return;
           tipEl.textContent = FALLBACK_TEXT[kind] || '';
           tipEl.hidden = !tipEl.textContent;
         }
@@ -381,8 +381,11 @@
           // 扫描线当前纵向归一化位置
           const sweepY = motion === 'sweep' ? (t * 0.34) % 1.25 - 0.12 : -1;
 
-          // 计算全网格正片权重，便于拓扑扫描连线跨格引用
-          const weights = new Float32Array(cols * rows);
+          // 计算全网格正片权重与闪烁增益，便于拓扑扫描连线跨格引用
+          const totalCells = cols * rows;
+          const weights = new Float32Array(totalCells);
+          const blinkGain = new Float32Array(totalCells);
+          blinkGain.fill(1);
           for (let y = 0; y < rows; y++) {
             const ny = (y + 0.5) / rows;
             const scanBoost =
@@ -396,9 +399,11 @@
               }
               let l = clamp01((gridLum[i] - 0.5) * contrast + 0.5);
               let w = invert ? 1 - l : l;
-              if (motion === 'blink' && gridRand[i] < density * 0.45) {
-                const pulse = 0.5 + 0.5 * Math.sin(t * 4.2 + gridRand[i] * 18);
-                w = clamp01(w * (0.8 + 0.34 * pulse));
+              if (motion === 'blink' && gridRand[i] < 0.22 + density * 0.42) {
+                const pulse = 0.5 + 0.5 * Math.sin(t * 4.4 + gridRand[i] * 24);
+                const gain = 0.52 + 0.78 * pulse;
+                blinkGain[i] = gain;
+                w = clamp01(w * (0.65 + 0.52 * pulse));
               }
               weights[i] = clamp01(w + scanBoost);
             }
@@ -416,20 +421,26 @@
                 const w = weights[i];
                 if (w < 0.04) continue;
                 const x0 = x * s;
+                const bg = blinkGain[i];
 
                 let fillStr;
                 if (state.colored) {
                   const o = i * 4;
-                  const cr = Math.round(clamp01((gridRgba[o] / 255 - 0.5) * contrast + 0.5) * 255);
-                  const cg = Math.round(
-                    clamp01((gridRgba[o + 1] / 255 - 0.5) * contrast + 0.5) * 255,
+                  const cr = Math.min(
+                    255,
+                    Math.round(clamp01((gridRgba[o] / 255 - 0.5) * contrast + 0.5) * 255 * bg),
                   );
-                  const cb = Math.round(
-                    clamp01((gridRgba[o + 2] / 255 - 0.5) * contrast + 0.5) * 255,
+                  const cg = Math.min(
+                    255,
+                    Math.round(clamp01((gridRgba[o + 1] / 255 - 0.5) * contrast + 0.5) * 255 * bg),
+                  );
+                  const cb = Math.min(
+                    255,
+                    Math.round(clamp01((gridRgba[o + 2] / 255 - 0.5) * contrast + 0.5) * 255 * bg),
                   );
                   fillStr = 'rgb(' + cr + ',' + cg + ',' + cb + ')';
                 } else {
-                  const alpha = (0.14 + 0.84 * Math.pow(w, 1.08)).toFixed(3);
+                  const alpha = clamp01((0.14 + 0.84 * Math.pow(w, 1.08)) * bg).toFixed(3);
                   fillStr = 'rgba(' + lineRgbStr + ',' + alpha + ')';
                 }
 
@@ -514,12 +525,18 @@
 
                 if (state.colored) {
                   const o = i * 4;
-                  const cr = Math.round(clamp01((gridRgba[o] / 255 - 0.5) * contrast + 0.54) * 255);
-                  const cg = Math.round(
-                    clamp01((gridRgba[o + 1] / 255 - 0.5) * contrast + 0.54) * 255,
+                  const bg = blinkGain[i];
+                  const cr = Math.min(
+                    255,
+                    Math.round(clamp01((gridRgba[o] / 255 - 0.5) * contrast + 0.54) * 255 * bg),
                   );
-                  const cb = Math.round(
-                    clamp01((gridRgba[o + 2] / 255 - 0.5) * contrast + 0.54) * 255,
+                  const cg = Math.min(
+                    255,
+                    Math.round(clamp01((gridRgba[o + 1] / 255 - 0.5) * contrast + 0.54) * 255 * bg),
+                  );
+                  const cb = Math.min(
+                    255,
+                    Math.round(clamp01((gridRgba[o + 2] / 255 - 0.5) * contrast + 0.54) * 255 * bg),
                   );
                   ctx.strokeStyle = 'rgb(' + cr + ',' + cg + ',' + cb + ')';
                   ctx.lineWidth = w > 0.6 ? 1.5 : 1.05;
@@ -574,12 +591,18 @@
                 const r = hs * (0.12 + 0.56 * w);
                 if (state.colored) {
                   const o = i * 4;
-                  const cr = Math.round(clamp01((gridRgba[o] / 255 - 0.5) * contrast + 0.54) * 255);
-                  const cg = Math.round(
-                    clamp01((gridRgba[o + 1] / 255 - 0.5) * contrast + 0.54) * 255,
+                  const bg = blinkGain[i];
+                  const cr = Math.min(
+                    255,
+                    Math.round(clamp01((gridRgba[o] / 255 - 0.5) * contrast + 0.54) * 255 * bg),
                   );
-                  const cb = Math.round(
-                    clamp01((gridRgba[o + 2] / 255 - 0.5) * contrast + 0.54) * 255,
+                  const cg = Math.min(
+                    255,
+                    Math.round(clamp01((gridRgba[o + 1] / 255 - 0.5) * contrast + 0.54) * 255 * bg),
+                  );
+                  const cb = Math.min(
+                    255,
+                    Math.round(clamp01((gridRgba[o + 2] / 255 - 0.5) * contrast + 0.54) * 255 * bg),
                   );
                   const col = 'rgb(' + cr + ',' + cg + ',' + cb + ')';
                   ctx.strokeStyle = col;

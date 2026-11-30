@@ -92,7 +92,7 @@
             '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
         };
         function showFallbackTip(kind) {
-          if (!tipEl) return;
+          if (!tipEl || thumbScale > 1) return;
           tipEl.textContent = FALLBACK_TEXT[kind] || '';
           tipEl.hidden = !tipEl.textContent;
         }
@@ -330,7 +330,7 @@
               gridAlpha[i] = data[o + 3] >= 64 ? 1 : 0;
               gridLum[i] =
                 (0.2126 * data[o] + 0.7152 * data[o + 1] + 0.0722 * data[o + 2]) / 255;
-              // 混合格点随机与局部明暗方向生成迷宫朝向
+              // 按格点哈希确定性分配初始迷宫朝向
               gridOrient[i] = hash2(x, y, 17) >= 0.5 ? 1 : 0;
               gridPhase[i] = hash2(x, y, 53);
             }
@@ -520,10 +520,8 @@
                 const step = Math.floor(cycle);
                 const frac = cycle - step;
                 const cur = (gridOrient[i] + (step & 1)) & 1;
-                const nxt = cur ^ 1;
                 const p = frac < 0.24 ? smoothstep(frac / 0.24) : 1;
                 blend = step === 0 && frac >= 0.24 ? cur : (1 - p) * (cur ^ 1) + p * cur;
-                void nxt;
               }
 
               // 计算线条颜色

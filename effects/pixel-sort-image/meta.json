@@ -3,7 +3,7 @@
   "name": "像素拉丝画",
   "category": "ascii",
   "sub": "block",
-  "tags": ["像素排序", "Pixel Sort", "故障艺术", "热成像", "故障拉丝"],
+  "tags": ["像素排序", "Pixel Sort", "故障艺术", "热成像", "霓虹", "撕裂"],
   "summary": "把画面亮处的像素顺着同一方向拉成深浅渐变的彩色长条，像丝绸一样流淌，还能叠加信号错位感",
   "params": [
     {
@@ -54,9 +54,7 @@
       "min": 0.08,
       "max": 1,
       "step": 0.04,
-      "default": 0.44,
-      "unit": "",
-      "displayUnit": "×"
+      "default": 0.44
     },
     {
       "key": "palette",

@@ -92,7 +92,7 @@
             '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
         };
         function showFallbackTip(kind) {
-          if (!tipEl) return;
+          if (!tipEl || thumbScale > 1) return;
           tipEl.textContent = FALLBACK_TEXT[kind] || '';
           tipEl.hidden = !tipEl.textContent;
         }
@@ -491,16 +491,15 @@
                 const L = clamp01((smoothLum[sIdx] - 0.5) * contrast + 0.5);
                 const band = Math.min(tones - 1, Math.floor(L * tones));
                 const u = tones > 1 ? band / (tones - 1) : 1;
-                // 从 [深阴影色 -> 中间撞色 -> 亮面色 -> 背景亮底] 插值量化取色
-                let rgb;
-                if (u > 0.78) rgb = pal[0];
-                else if (u > 0.48) rgb = pal[1];
-                else if (u > 0.2) rgb = pal[2];
-                else rgb = pal[3];
-
-                cOut[dstO] = rgb[0];
-                cOut[dstO + 1] = rgb[1];
-                cOut[dstO + 2] = rgb[2];
+                // 从 [深阴影 pal[3] -> 中间撞色 pal[2] -> 亮面色 pal[1] -> 背景亮底 pal[0]] 分段插值量化取色
+                const pos = u * 3;
+                const seg = Math.min(2, Math.floor(pos));
+                const f = pos - seg;
+                const cA = pal[3 - seg];
+                const cB = pal[2 - seg];
+                cOut[dstO] = Math.round(cA[0] + (cB[0] - cA[0]) * f);
+                cOut[dstO + 1] = Math.round(cA[1] + (cB[1] - cA[1]) * f);
+                cOut[dstO + 2] = Math.round(cA[2] + (cB[2] - cA[2]) * f);
                 cOut[dstO + 3] = 255;
 
                 const em = edgeMag[sIdx];
@@ -517,6 +516,7 @@
               }
             }
           } else {
+            const darkPaper = relLum(state.paperRgb) < 0.35;
             for (let i = 0; i < pw * ph; i++) {
               if (!srcAlpha[i]) continue;
               const o = i * 4;
@@ -539,8 +539,8 @@
                   cOut[o + 3] = 255;
                 }
               } else {
-                // 彩色美漫：极高光留白露出纸色，其余按色块层数做高饱和平涂量化
-                if (tone > 0.9) {
+                // 彩色美漫：浅色纸在极亮处留白露纸，深色纸在极暗处露底，其余按层数高饱和平涂量化
+                if ((!darkPaper && L > 0.9) || (darkPaper && L < 0.1)) {
                   cOut[o] = pr;
                   cOut[o + 1] = pg;
                   cOut[o + 2] = pb;

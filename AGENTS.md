@@ -44,6 +44,7 @@
 - tsx 编译会给函数表达式包 `__name` 助手，传给 Playwright `page.evaluate` 的函数在浏览器里会炸；浏览器侧代码写成字符串再 `new Function`。
 - 对照源站重做效果时，先截图对比再动手：2026-09-17～09-21 重做的 4 个「算法对了观感不对」的效果（雨滴、灯管、复古网格、球池）都是这么发现的。
 - 效果里每帧强制布局（读 `clientHeight` 后写 transform）在软件渲染下会拖垮冒烟测试，能缓存就缓存。
+- Canvas 2D 在无头软件光栅化（SwiftShader）下绘制数千条独立细线段时，避免 `lineCap = 'round'` 或逐段调用 `ctx.stroke()`（圆帽三角剖分会使单帧暴涨至数秒）；统一改用 `lineCap = 'butt'` 并按颜色桶装进 `Path2D` 批量描边。
 
 ## 深入文档
 
