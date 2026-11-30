@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>圆点画</title>
+    <style>
+      :root {
+        --mt-bg: #0d1016; /* 画布底色 */
+        --mt-pitch: 11px; /* 点距 */
+        --mt-dotScale: 0.85; /* 圆点大小 */
+        --mt-colorize: 1; /* 按原图上色 */
+        --mt-monoColor: #f2efe8; /* 单色颜色 */
+        --mt-backdrop: solid; /* 垫底画面 */
+        --mt-bgColor: #0d1016; /* 底色 */
+        --mt-contrast: 1.2; /* 对比度 */
+        --mt-motion: breathe; /* 动效 */
+        --mt-motionSpeed: 1; /* 动效速度 */
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-bgColor);
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <script>
+      /* 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。 */
+      const CONFIG = {
+        photo: '/samples/sample-1.webp', // 图片
+      };
+
+      let THUMB_SCALE = 1;
+      /* @mt:thumb-start */
+      if (window.__MT_ENV && window.__MT_ENV.thumb) {
+        THUMB_SCALE = 1.65;
+      }
+      /* @mt:thumb-end */
+
+      const canvas = document.getElementById('c');
+      const ctx = canvas.getContext('2d');
+      const sampleCanvas = document.createElement('canvas');
+      const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+      const blurCanvas = document.createElement('canvas');
+      const blurCtx = blurCanvas.getContext('2d');
+
+      const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      let reducedMotion = reducedQuery.matches;
+
+      let W = 0;
+      let H = 0;
+      let dpr = 1;
+      let cols = 0;
+      let rows = 0;
+      let cellStep = 11;
+      let cells = null;
+
+      let sourceImg = null;
+      let usingFallback = false;
+      let fallbackNotice = '';
+      let imageReady = false;
+      let rafId = 0;
+
+      const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+
+      function hexToRgb(hex) {
+        const s = (hex || '').trim().replace('#', '');
+        if (s.length === 3) {
+          return [
+            parseInt(s[0] + s[0], 16) || 0,
+            parseInt(s[1] + s[1], 16) || 0,
+            parseInt(s[2] + s[2], 16) || 0,
+          ];
+        }
+        const n = parseInt(s, 16);
+        if (Number.isNaN(n)) return [13, 16, 22];
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      }
+
+      const luma01 = (r, g, b) => (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+      function readCssVars() {
+        const s = getComputedStyle(document.documentElement);
+        const num = (k, fb) => {
+          const v = parseFloat(s.getPropertyValue(k));
+          return Number.isFinite(v) ? v : fb;
+        };
+        const str = (k, fb) => s.getPropertyValue(k).trim() || fb;
+        return {
+          pitch: clamp(num('--mt-pitch', 11), 5, 48),
+          dotScale: clamp(num('--mt-dotScale', 0.85), 0.25, 1.8),
+          colorize: num('--mt-colorize', 1) >= 0.5,
+          monoColor: str('--mt-monoColor', '#f2efe8'),
+          backdrop: str('--mt-backdrop', 'solid'),
+          bgColor: str('--mt-bgColor', '#0d1016'),
+          contrast: clamp(num('--mt-contrast', 1.2), 0.4, 2.5),
+          motion: str('--mt-motion', 'breathe'),
+          motionSpeed: clamp(num('--mt-motionSpeed', 1), 0.2, 4),
+        };
+      }
+
+      let params = readCssVars();
+
+      function buildFallbackCanvas() {
+        const fc = document.createElement('canvas');
+        fc.width = 640;
+        fc.height = 420;
+        const fctx = fc.getContext('2d');
+        const sky = fctx.createLinearGradient(0, 0, 0, 260);
+        sky.addColorStop(0, '#12243f');
+        sky.addColorStop(0.55, '#34689a');
+        sky.addColorStop(1, '#efac6c');
+        fctx.fillStyle = sky;
+        fctx.fillRect(0, 0, 640, 420);
+
+        fctx.fillStyle = '#fff2cb';
+        fctx.beginPath();
+        fctx.arc(460, 118, 52, 0, Math.PI * 2);
+        fctx.fill();
+
+        fctx.fillStyle = '#253a58';
+        fctx.beginPath();
+        fctx.moveTo(0, 295);
+        fctx.lineTo(160, 168);
+        fctx.lineTo(318, 274);
+        fctx.lineTo(486, 150);
+        fctx.lineTo(640, 276);
+        fctx.lineTo(640, 420);
+        fctx.lineTo(0, 420);
+        fctx.closePath();
+        fctx.fill();
+        return fc;
+      }
+
+      function isCrossOriginUrl(url) {
+        try {
+          const u = new URL(url, window.location.href);
+          return u.origin !== window.location.origin;
+        } catch {
+          return false;
+        }
+      }
+
+      function resolveNotice(kind) {
+        const isFile = window.location.protocol === 'file:';
+        if (kind === 'tainted') {
+          if (isFile) {
+            return '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。';
+          }
+          return '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。';
+        }
+        if (isFile) {
+          return '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。';
+        }
+        return '没找到图片，现在显示的是示意图。请检查代码里的图片路径。';
+      }
+
+      function drawFallbackNotice() {
+        if (!usingFallback || !fallbackNotice || THUMB_SCALE > 1) return;
+        ctx.save();
+        ctx.font = '12px system-ui, -apple-system, sans-serif';
+        const padX = 10;
+        const maxW = Math.max(160, W - 32);
+        const metrics = ctx.measureText(fallbackNotice);
+        const boxW = Math.min(maxW, metrics.width + padX * 2);
+        ctx.fillStyle = 'rgba(10, 12, 16, 0.76)';
+        ctx.fillRect(14, H - 36, boxW, 24);
+        ctx.fillStyle = 'rgba(236, 240, 248, 0.88)';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fallbackNotice, 14 + padX, H - 24, boxW - padX * 2);
+        ctx.restore();
+      }
+
+      function drawCover(targetCtx, src, dstW, dstH) {
+        const sw = src.naturalWidth || src.width || 1;
+        const sh = src.naturalHeight || src.height || 1;
+        const scale = Math.max(dstW / sw, dstH / sh);
+        const dw = sw * scale;
+        const dh = sh * scale;
+        const dx = (dstW - dw) * 0.5;
+        const dy = (dstH - dh) * 0.5;
+        targetCtx.clearRect(0, 0, dstW, dstH);
+        targetCtx.drawImage(src, dx, dy, dw, dh);
+      }
+
+      function rebuildGrid(force = false) {
+        if (!sourceImg || W <= 0 || H <= 0) return;
+        const nextStep = Math.max(5, Math.round(params.pitch * THUMB_SCALE));
+        const nextCols = Math.max(1, Math.ceil(W / nextStep));
+        const nextRows = Math.max(1, Math.ceil(H / nextStep));
+        if (!force && cells && nextStep === cellStep && nextCols === cols && nextRows === rows) {
+          return;
+        }
+        cellStep = nextStep;
+        cols = nextCols;
+        rows = nextRows;
+        sampleCanvas.width = cols;
+        sampleCanvas.height = rows;
+        sampleCtx.imageSmoothingEnabled = true;
+        drawCover(sampleCtx, sourceImg, cols, rows);
+
+        let data;
+        try {
+          data = sampleCtx.getImageData(0, 0, cols, rows).data;
+        } catch {
+          usingFallback = true;
+          fallbackNotice = resolveNotice('tainted');
+          sourceImg = buildFallbackCanvas();
+          drawCover(sampleCtx, sourceImg, cols, rows);
+          data = sampleCtx.getImageData(0, 0, cols, rows).data;
+        }
+        cells = new Uint8ClampedArray(data);
+
+        const bw = Math.max(18, Math.round(W / 26));
+        const bh = Math.max(18, Math.round(H / 26));
+        blurCanvas.width = bw;
+        blurCanvas.height = bh;
+        blurCtx.imageSmoothingEnabled = true;
+        drawCover(blurCtx, sourceImg, bw, bh);
+      }
+
+      function drawBackdrop() {
+        ctx.fillStyle = params.bgColor;
+        ctx.fillRect(0, 0, W, H);
+        if (!sourceImg || params.backdrop === 'solid') return;
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        if (params.backdrop === 'blur') {
+          ctx.globalAlpha = 0.36;
+          ctx.drawImage(blurCanvas, 0, 0, blurCanvas.width, blurCanvas.height, 0, 0, W, H);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+          ctx.fillRect(0, 0, W, H);
+        } else if (params.backdrop === 'sharp') {
+          ctx.globalAlpha = 0.26;
+          drawCover(ctx, sourceImg, W, H);
+        }
+        ctx.restore();
+      }
+
+      function isAnimated() {
+        return !reducedMotion && params.motion !== 'none';
+      }
+
+      function renderFrame(nowMs) {
+        drawBackdrop();
+        if (!imageReady || !cells) return;
+
+        const step = cellStep;
+        const maxR = step * 0.5 * params.dotScale;
+        const cFactor = params.contrast;
+        const colorize = params.colorize;
+        const mono = hexToRgb(params.monoColor);
+        const bgRgb = hexToRgb(params.bgColor);
+        const bgLum = params.backdrop === 'solid' ? luma01(bgRgb[0], bgRgb[1], bgRgb[2]) : 0.14;
+        const fgLum = colorize ? 0.72 : luma01(mono[0], mono[1], mono[2]);
+        // 正片规则：点比底亮则往亮处铺，点比底暗则往暗处铺
+        const brightToHeavy = fgLum >= bgLum;
+
+        const motion = reducedMotion ? 'none' : params.motion;
+        const t = (nowMs * 0.001) * params.motionSpeed;
+        const halfW = W * 0.5;
+        const halfH = H * 0.5;
+        const maxDist = Math.hypot(halfW, halfH) || 1;
+        const TWO_PI = Math.PI * 2;
+
+        if (!colorize) {
+          ctx.fillStyle = params.monoColor;
+          ctx.beginPath();
+        }
+
+        for (let row = 0; row < rows; row++) {
+          const cy = (row + 0.5) * step;
+          for (let col = 0; col < cols; col++) {
+            const idx = (row * cols + col) * 4;
+            if (cells[idx + 3] < 32) continue;
+
+            const cx = (col + 0.5) * step;
+            const r = cells[idx];
+            const g = cells[idx + 1];
+            const b = cells[idx + 2];
+            const lum = clamp((luma01(r, g, b) - 0.5) * cFactor + 0.5, 0, 1);
+            let weight = brightToHeavy ? lum : 1 - lum;
+            if (weight < 0.06) continue;
+
+            let mod = 1;
+            if (motion === 'breathe') {
+              mod = 0.9 + 0.14 * Math.sin(t * 2.2 + (col + row) * 0.12);
+            } else if (motion === 'wave') {
+              mod = 0.88 + 0.18 * Math.sin(col * 0.24 - t * 2.6 + row * 0.1);
+            } else if (motion === 'ripple') {
+              const d = Math.hypot(cx - halfW, cy - halfH) / maxDist;
+              mod = 0.88 + 0.18 * Math.sin(d * 15 - t * 3.1);
+            }
+
+            const rad = Math.sqrt(weight) * maxR * mod;
+            if (rad < 0.45) continue;
+
+            if (colorize) {
+              const cr = clamp((r / 255 - 0.5) * cFactor + 0.5, 0, 1) * 255;
+              const cg = clamp((g / 255 - 0.5) * cFactor + 0.5, 0, 1) * 255;
+              const cb = clamp((b / 255 - 0.5) * cFactor + 0.5, 0, 1) * 255;
+              ctx.fillStyle = `rgb(${cr | 0},${cg | 0},${cb | 0})`;
+              ctx.beginPath();
+              ctx.arc(cx, cy, rad, 0, TWO_PI);
+              ctx.fill();
+            } else {
+              ctx.moveTo(cx + rad, cy);
+              ctx.arc(cx, cy, rad, 0, TWO_PI);
+            }
+          }
+        }
+
+        if (!colorize) {
+          ctx.fill();
+        }
+
+        drawFallbackNotice();
+      }
+
+      let lastFrameTime = 0;
+      function loop(now) {
+        rafId = 0;
+        if (document.hidden) return;
+        if (now - lastFrameTime >= (THUMB_SCALE > 1 ? 85 : 32)) {
+          lastFrameTime = now;
+          renderFrame(now);
+        }
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function scheduleRender(forceGrid = false) {
+        if (forceGrid && imageReady) rebuildGrid(true);
+        if (document.hidden) return;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        lastFrameTime = 0;
+        renderFrame(performance.now());
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = Math.max(1, window.innerWidth);
+        H = Math.max(1, window.innerHeight);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (imageReady) {
+          rebuildGrid(true);
+          scheduleRender(false);
+        } else {
+          ctx.fillStyle = params.bgColor;
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
+
+      function loadImage(url) {
+        imageReady = false;
+        usingFallback = false;
+        fallbackNotice = '';
+        ctx.fillStyle = params.bgColor;
+        ctx.fillRect(0, 0, W || window.innerWidth, H || window.innerHeight);
+
+        const img = new Image();
+        if (isCrossOriginUrl(url)) img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          sourceImg = img;
+          imageReady = true;
+          rebuildGrid(true);
+          scheduleRender(false);
+        };
+        img.onerror = () => {
+          usingFallback = true;
+          fallbackNotice = resolveNotice(isCrossOriginUrl(url) ? 'tainted' : 'missing');
+          sourceImg = buildFallbackCanvas();
+          imageReady = true;
+          rebuildGrid(true);
+          scheduleRender(false);
+        };
+        img.src = url;
+      }
+
+      const observer = new MutationObserver(() => {
+        const prev = params;
+        params = readCssVars();
+        const needGrid = prev.pitch !== params.pitch;
+        scheduleRender(needGrid);
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+
+      window.addEventListener('resize', resize);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else {
+          scheduleRender(false);
+        }
+      });
+      reducedQuery.addEventListener('change', (e) => {
+        reducedMotion = e.matches;
+        scheduleRender(false);
+      });
+
+      resize();
+      loadImage(CONFIG.photo);
+    </script>
+  </body>
+</html>

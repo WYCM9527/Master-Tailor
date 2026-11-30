@@ -531,7 +531,7 @@
         function tick(now) {
           rafId = 0;
           if (document.hidden) return;
-          if (!dirty && !pointerMoved && now - lastFrame < 32) {
+          if (!dirty && !pointerMoved && now - lastFrame < (thumbScale > 1 ? 85 : 32)) {
             rafId = requestAnimationFrame(tick);
             return;
           }

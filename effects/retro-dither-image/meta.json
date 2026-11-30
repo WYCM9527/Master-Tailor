@@ -1,0 +1,175 @@
+{
+  "slug": "retro-dither-image",
+  "name": "复古颗粒画",
+  "category": "ascii",
+  "sub": "print",
+  "summary": "只用几种到十几种颜色，靠颗粒的疏密拼出整张图，像老电脑和掌机屏幕上的画面",
+  "tags": ["抖动", "dither", "复古", "掌机", "像素颗粒"],
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Dither 风格一类效果",
+    "license": "未使用其代码"
+  },
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "target": "config",
+      "type": "image",
+      "default": "/samples/sample-3.webp"
+    },
+    {
+      "key": "grainSize",
+      "label": "颗粒大小",
+      "target": "css",
+      "type": "range",
+      "default": 3,
+      "min": 1,
+      "max": 8,
+      "step": 1,
+      "unit": "px"
+    },
+    {
+      "key": "pattern",
+      "label": "颗粒排布",
+      "target": "css",
+      "type": "select",
+      "default": "floyd",
+      "options": [
+        { "label": "细颗粒", "value": "floyd" },
+        { "label": "粗颗粒", "value": "atkinson" },
+        { "label": "规则棋盘格", "value": "bayer" },
+        { "label": "随机噪点", "value": "noise" },
+        { "label": "横向细线", "value": "lines" }
+      ]
+    },
+    {
+      "key": "palette",
+      "label": "配色",
+      "target": "css",
+      "type": "select",
+      "default": "mono",
+      "options": [
+        { "label": "黑白", "value": "mono" },
+        { "label": "四级灰", "value": "gray4" },
+        { "label": "掌机绿", "value": "gameboy" },
+        { "label": "青品红四色（CGA）", "value": "cga" },
+        { "label": "鲜艳十六色（PICO-8）", "value": "pico8" },
+        { "label": "怀旧十六色（C64）", "value": "c64" },
+        { "label": "老照片棕黄", "value": "sepia" },
+        { "label": "红蓝油印", "value": "riso" }
+      ]
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "target": "css",
+      "type": "range",
+      "default": 1.2,
+      "min": 0.6,
+      "max": 2.2,
+      "step": 0.05,
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "brightness",
+      "label": "亮度",
+      "target": "css",
+      "type": "range",
+      "default": 0,
+      "min": -0.5,
+      "max": 0.5,
+      "step": 0.05
+    },
+    {
+      "key": "invert",
+      "label": "明暗反转",
+      "target": "css",
+      "type": "toggle",
+      "default": false,
+      "help": "做成底片效果"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "target": "css",
+      "type": "select",
+      "default": "flow",
+      "help": "系统开了「减少动态效果」时保持静止",
+      "options": [
+        { "label": "静止", "value": "none" },
+        { "label": "颗粒流动", "value": "flow" }
+      ]
+    },
+    {
+      "key": "motionSpeed",
+      "label": "动效速度",
+      "target": "css",
+      "type": "range",
+      "default": 1,
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    {
+      "id": "default",
+      "name": "黑白颗粒",
+      "values": {
+        "grainSize": 3,
+        "pattern": "floyd",
+        "palette": "mono",
+        "contrast": 1.2,
+        "brightness": 0,
+        "invert": false,
+        "motion": "flow",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "gameboy-green",
+      "name": "掌机绿",
+      "values": {
+        "grainSize": 3,
+        "pattern": "bayer",
+        "palette": "gameboy",
+        "contrast": 1.25,
+        "brightness": 0.05,
+        "invert": false,
+        "motion": "flow",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "pico8-vivid",
+      "name": "鲜艳十六色",
+      "values": {
+        "grainSize": 3,
+        "pattern": "bayer",
+        "palette": "pico8",
+        "contrast": 1.2,
+        "brightness": 0,
+        "invert": false,
+        "motion": "flow",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "vintage-sepia",
+      "name": "老照片棕黄",
+      "values": {
+        "grainSize": 2,
+        "pattern": "atkinson",
+        "palette": "sepia",
+        "contrast": 1.25,
+        "brightness": 0,
+        "invert": false,
+        "motion": "none",
+        "motionSpeed": 1
+      }
+    }
+  ],
+  "thumb": { "mode": "live" }
+}

@@ -1,0 +1,147 @@
+{
+  "slug": "ink-stipple-image",
+  "name": "墨点画",
+  "category": "ascii",
+  "sub": "print",
+  "summary": "用成千上万个不规则的小墨点画出图片，暗处点密、亮处点稀，像手工点出来的钢笔画",
+  "tags": ["点彩", "墨点", "钢笔画", "手绘", "插画"],
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Stippling 风格一类效果",
+    "license": "未使用其代码"
+  },
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "target": "config",
+      "type": "image",
+      "default": "/samples/sample-4.webp"
+    },
+    {
+      "key": "density",
+      "label": "点的密度",
+      "target": "css",
+      "type": "range",
+      "default": 14000,
+      "min": 3000,
+      "max": 28000,
+      "step": 1000
+    },
+    {
+      "key": "dotSize",
+      "label": "点的大小",
+      "target": "css",
+      "type": "range",
+      "default": 1.5,
+      "min": 0.8,
+      "max": 3.6,
+      "step": 0.1,
+      "unit": "px"
+    },
+    {
+      "key": "inkColor",
+      "label": "油墨颜色",
+      "target": "css",
+      "type": "color",
+      "default": "#1d222b"
+    },
+    {
+      "key": "paperColor",
+      "label": "纸张颜色",
+      "target": "css",
+      "type": "color",
+      "default": "#f4efe4"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "target": "css",
+      "type": "range",
+      "default": 1.3,
+      "min": 0.6,
+      "max": 2.2,
+      "step": 0.05,
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "target": "css",
+      "type": "select",
+      "default": "tremble",
+      "help": "系统开了「减少动态效果」时保持静止",
+      "options": [
+        { "label": "静止", "value": "none" },
+        { "label": "微颤", "value": "tremble" },
+        { "label": "进场逐点落下", "value": "intro" }
+      ]
+    },
+    {
+      "key": "motionSpeed",
+      "label": "动效速度",
+      "target": "css",
+      "type": "range",
+      "default": 1,
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    {
+      "id": "default",
+      "name": "钢笔墨点",
+      "values": {
+        "density": 14000,
+        "dotSize": 1.5,
+        "inkColor": "#1d222b",
+        "paperColor": "#f4efe4",
+        "contrast": 1.3,
+        "motion": "tremble",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "starry-night",
+      "name": "夜空星点",
+      "values": {
+        "density": 15000,
+        "dotSize": 1.4,
+        "inkColor": "#f5ebd6",
+        "paperColor": "#121b2e",
+        "contrast": 1.35,
+        "motion": "tremble",
+        "motionSpeed": 0.9
+      }
+    },
+    {
+      "id": "red-ink",
+      "name": "红墨",
+      "values": {
+        "density": 15000,
+        "dotSize": 1.5,
+        "inkColor": "#b8292f",
+        "paperColor": "#f6efe2",
+        "contrast": 1.35,
+        "motion": "intro",
+        "motionSpeed": 1.1
+      }
+    },
+    {
+      "id": "coarse-dot",
+      "name": "粗点",
+      "values": {
+        "density": 7000,
+        "dotSize": 2.6,
+        "inkColor": "#221f1c",
+        "paperColor": "#efe7d6",
+        "contrast": 1.3,
+        "motion": "none",
+        "motionSpeed": 1
+      }
+    }
+  ],
+  "thumb": { "mode": "live" }
+}

@@ -1,0 +1,178 @@
+{
+  "slug": "newsprint-halftone-image",
+  "name": "报纸网点画",
+  "category": "ascii",
+  "sub": "print",
+  "summary": "像老报纸上的照片：米色纸面上一排排黑色网点，暗处连成一片，亮处细如针尖",
+  "tags": ["报纸", "网点", "半调", "印刷", "复古"],
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Halftone 风格一类效果",
+    "license": "未使用其代码"
+  },
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "target": "config",
+      "type": "image",
+      "default": "/samples/sample-7.webp"
+    },
+    {
+      "key": "pitch",
+      "label": "网点间距",
+      "target": "css",
+      "type": "range",
+      "default": 9,
+      "min": 5,
+      "max": 22,
+      "step": 1,
+      "unit": "px"
+    },
+    {
+      "key": "angle",
+      "label": "网点角度",
+      "target": "css",
+      "type": "range",
+      "default": 45,
+      "min": 0,
+      "max": 90,
+      "step": 1,
+      "unit": "deg"
+    },
+    {
+      "key": "dotShape",
+      "label": "网点形状",
+      "target": "css",
+      "type": "select",
+      "default": "dot",
+      "options": [
+        { "label": "圆点", "value": "dot" },
+        { "label": "菱形", "value": "diamond" },
+        { "label": "线条", "value": "line" }
+      ]
+    },
+    {
+      "key": "inkColor",
+      "label": "油墨颜色",
+      "target": "css",
+      "type": "color",
+      "default": "#1b1917"
+    },
+    {
+      "key": "paperColor",
+      "label": "纸张颜色",
+      "target": "css",
+      "type": "color",
+      "default": "#efe6d2"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "target": "css",
+      "type": "range",
+      "default": 1.25,
+      "min": 0.6,
+      "max": 2.2,
+      "step": 0.05,
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "paperGrain",
+      "label": "纸面颗粒",
+      "target": "css",
+      "type": "range",
+      "default": 0.3,
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "target": "css",
+      "type": "select",
+      "default": "breathe",
+      "help": "系统开了「减少动态效果」时保持静止",
+      "options": [
+        { "label": "静止", "value": "none" },
+        { "label": "轻微晃动", "value": "jitter" },
+        { "label": "呼吸", "value": "breathe" }
+      ]
+    },
+    {
+      "key": "motionSpeed",
+      "label": "动效速度",
+      "target": "css",
+      "type": "range",
+      "default": 1,
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    {
+      "id": "default",
+      "name": "老报纸",
+      "values": {
+        "pitch": 9,
+        "angle": 45,
+        "dotShape": "dot",
+        "inkColor": "#1b1917",
+        "paperColor": "#efe6d2",
+        "contrast": 1.25,
+        "paperGrain": 0.3,
+        "motion": "breathe",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "blue-stencil",
+      "name": "蓝墨油印",
+      "values": {
+        "pitch": 10,
+        "angle": 30,
+        "dotShape": "diamond",
+        "inkColor": "#163d7a",
+        "paperColor": "#f2eee4",
+        "contrast": 1.3,
+        "paperGrain": 0.35,
+        "motion": "jitter",
+        "motionSpeed": 0.9
+      }
+    },
+    {
+      "id": "red-poster",
+      "name": "红色海报",
+      "values": {
+        "pitch": 11,
+        "angle": 15,
+        "dotShape": "line",
+        "inkColor": "#b8251e",
+        "paperColor": "#f5ebd6",
+        "contrast": 1.35,
+        "paperGrain": 0.25,
+        "motion": "breathe",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "night-reverse",
+      "name": "夜报反白",
+      "values": {
+        "pitch": 9,
+        "angle": 45,
+        "dotShape": "dot",
+        "inkColor": "#f0e9d8",
+        "paperColor": "#14161b",
+        "contrast": 1.3,
+        "paperGrain": 0.2,
+        "motion": "none",
+        "motionSpeed": 1
+      }
+    }
+  ],
+  "thumb": { "mode": "live" }
+}

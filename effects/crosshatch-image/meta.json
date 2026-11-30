@@ -1,0 +1,176 @@
+{
+  "slug": "crosshatch-image",
+  "name": "交叉排线画",
+  "category": "ascii",
+  "sub": "print",
+  "summary": "用一层层不同方向的细线叠出明暗，越暗的地方线越密、交叉越多，像铜版画或纸币上的头像",
+  "tags": ["排线", "铜版画", "雕版", "速写", "钢笔画"],
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Crosshatch 风格一类效果",
+    "license": "未使用其代码"
+  },
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "target": "config",
+      "type": "image",
+      "default": "/samples/sample-6.webp"
+    },
+    {
+      "key": "pitch",
+      "label": "线距",
+      "target": "css",
+      "type": "range",
+      "default": 7,
+      "min": 4,
+      "max": 16,
+      "step": 0.5,
+      "unit": "px"
+    },
+    {
+      "key": "layers",
+      "label": "排线层数",
+      "target": "css",
+      "type": "range",
+      "default": 4,
+      "min": 1,
+      "max": 4,
+      "step": 1
+    },
+    {
+      "key": "angle",
+      "label": "排线角度",
+      "target": "css",
+      "type": "range",
+      "default": 28,
+      "min": 0,
+      "max": 90,
+      "step": 1,
+      "unit": "deg"
+    },
+    {
+      "key": "lineWidth",
+      "label": "线的粗细",
+      "target": "css",
+      "type": "range",
+      "default": 1.1,
+      "min": 0.5,
+      "max": 2.6,
+      "step": 0.1,
+      "unit": "px"
+    },
+    {
+      "key": "inkColor",
+      "label": "油墨颜色",
+      "target": "css",
+      "type": "color",
+      "default": "#223247"
+    },
+    {
+      "key": "paperColor",
+      "label": "纸张颜色",
+      "target": "css",
+      "type": "color",
+      "default": "#f3eee3"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "target": "css",
+      "type": "range",
+      "default": 1.3,
+      "min": 0.6,
+      "max": 2.2,
+      "step": 0.05,
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "target": "css",
+      "type": "select",
+      "default": "wobble",
+      "help": "系统开了「减少动态效果」时保持静止",
+      "options": [
+        { "label": "静止", "value": "none" },
+        { "label": "手绘颤动", "value": "wobble" }
+      ]
+    },
+    {
+      "key": "motionSpeed",
+      "label": "动效速度",
+      "target": "css",
+      "type": "range",
+      "default": 1,
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    {
+      "id": "default",
+      "name": "蓝灰铜版",
+      "values": {
+        "pitch": 7,
+        "layers": 4,
+        "angle": 28,
+        "lineWidth": 1.1,
+        "inkColor": "#223247",
+        "paperColor": "#f3eee3",
+        "contrast": 1.3,
+        "motion": "wobble",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "pen-sketch",
+      "name": "钢笔速写",
+      "values": {
+        "pitch": 8,
+        "layers": 3,
+        "angle": 38,
+        "lineWidth": 1.2,
+        "inkColor": "#1c1a18",
+        "paperColor": "#f7f3ea",
+        "contrast": 1.35,
+        "motion": "wobble",
+        "motionSpeed": 1.1
+      }
+    },
+    {
+      "id": "banknote-engraving",
+      "name": "纸币雕版",
+      "values": {
+        "pitch": 5.5,
+        "layers": 4,
+        "angle": 22,
+        "lineWidth": 0.9,
+        "inkColor": "#1d3b2f",
+        "paperColor": "#f2efe4",
+        "contrast": 1.4,
+        "motion": "none",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "chalk-board",
+      "name": "粉笔黑板",
+      "values": {
+        "pitch": 8,
+        "layers": 3,
+        "angle": 35,
+        "lineWidth": 1.4,
+        "inkColor": "#ece9df",
+        "paperColor": "#1b2420",
+        "contrast": 1.3,
+        "motion": "wobble",
+        "motionSpeed": 0.9
+      }
+    }
+  ],
+  "thumb": { "mode": "live" }
+}

@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>四色网点画</title>
+    <style>
+      :root {
+        --mt-bg: #f6f1e5; /* 画布底色 */
+        --mt-pitch: 10px; /* 网点间距 */
+        --mt-dotEdge: soft; /* 网点边缘 */
+        --mt-paperColor: #f6f1e5; /* 纸张颜色 */
+        --mt-inkAmount: 1; /* 墨量 */
+        --mt-misregister: 1.5px; /* 套印错位 */
+        --mt-contrast: 1.15; /* 对比度 */
+        --mt-motion: drift; /* 动效 */
+        --mt-motionSpeed: 1; /* 动效速度 */
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-paperColor);
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <script>
+      /* 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。 */
+      const CONFIG = {
+        photo: '/samples/sample-2.webp', // 图片
+      };
+
+      let THUMB_SCALE = 1;
+      /* @mt:thumb-start */
+      if (window.__MT_ENV && window.__MT_ENV.thumb) {
+        THUMB_SCALE = 1.65;
+      }
+      /* @mt:thumb-end */
+
+      const canvas = document.getElementById('c');
+      const ctx = canvas.getContext('2d');
+      const sampleCanvas = document.createElement('canvas');
+      const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+      const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      let reducedMotion = reducedQuery.matches;
+
+      let W = 0;
+      let H = 0;
+      let dpr = 1;
+      let sampleW = 0;
+      let sampleH = 0;
+      let sampleData = null;
+      let plates = null;
+      let plateKey = '';
+
+      let sourceImg = null;
+      let usingFallback = false;
+      let fallbackNotice = '';
+      let imageReady = false;
+      let rafId = 0;
+
+      // 传统胶印四色网角与标准油墨色：青 15°、品红 75°、黄 0°、黑 45°
+      const CMYK_SPEC = [
+        { ch: 0, angle: 15, rgb: '0, 166, 232', dx: -0.9, dy: -0.45 },
+        { ch: 1, angle: 75, rgb: '230, 0, 126', dx: 0.95, dy: -0.35 },
+        { ch: 2, angle: 0, rgb: '255, 214, 0', dx: -0.3, dy: 0.95 },
+        { ch: 3, angle: 45, rgb: '28, 26, 24', dx: 0, dy: 0 },
+      ];
+
+      // 内部依赖：无
+      function hash2(x, y, seed = 0) {
+        let h = (seed | 0) ^ 0x2545f491;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        h = ((h ^ (h >>> 16)) + (x | 0)) | 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        h = ((h ^ (h >>> 16)) + (y | 0)) | 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+      }
+
+      // 内部依赖：无
+      function rgbToCmyk(r, g, b) {
+        const r1 = r > 0 ? (r < 255 ? r / 255 : 1) : 0;
+        const g1 = g > 0 ? (g < 255 ? g / 255 : 1) : 0;
+        const b1 = b > 0 ? (b < 255 ? b / 255 : 1) : 0;
+        const max = Math.max(r1, g1, b1);
+        const k = 1 - max;
+        if (k >= 1 - 1e-9) return [0, 0, 0, 1];
+        return [(max - r1) / max, (max - g1) / max, (max - b1) / max, k];
+      }
+
+      // 内部依赖：无
+      function rotatedGrid(w, h, pitch, angleDeg) {
+        if (!(pitch > 0) || !Number.isFinite(pitch)) {
+          throw new RangeError('rotatedGrid 的 pitch 必须是正数');
+        }
+        const a = ((angleDeg || 0) * Math.PI) / 180;
+        const cos = Math.cos(a);
+        const sin = Math.sin(a);
+        const cx = w / 2;
+        const cy = h / 2;
+        const eu = (Math.abs(cx * cos) + Math.abs(cy * sin)) / pitch + 1.5;
+        const ev = (Math.abs(cx * sin) + Math.abs(cy * cos)) / pitch + 1.5;
+        const i0 = Math.floor(-eu);
+        const i1 = Math.ceil(eu);
+        const j0 = Math.floor(-ev);
+        const j1 = Math.ceil(ev);
+        const pad = pitch * 2;
+        const out = new Float32Array((i1 - i0 + 1) * (j1 - j0 + 1) * 2);
+        let k = 0;
+        for (let j = j0; j <= j1; j++) {
+          for (let i = i0; i <= i1; i++) {
+            const x = cx + (i * cos - j * sin) * pitch;
+            const y = cy + (i * sin + j * cos) * pitch;
+            if (x < -pad || x > w + pad || y < -pad || y > h + pad) continue;
+            out[k++] = x;
+            out[k++] = y;
+          }
+        }
+        return out.slice(0, k);
+      }
+
+      const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+
+      function readCssVars() {
+        const s = getComputedStyle(document.documentElement);
+        const num = (k, fb) => {
+          const v = parseFloat(s.getPropertyValue(k));
+          return Number.isFinite(v) ? v : fb;
+        };
+        const str = (k, fb) => s.getPropertyValue(k).trim() || fb;
+        return {
+          pitch: clamp(num('--mt-pitch', 10), 6, 40),
+          dotEdge: str('--mt-dotEdge', 'soft'),
+          paperColor: str('--mt-paperColor', '#f6f1e5'),
+          inkAmount: clamp(num('--mt-inkAmount', 1), 0.3, 2),
+          misregister: clamp(num('--mt-misregister', 1.5), 0, 12),
+          contrast: clamp(num('--mt-contrast', 1.15), 0.4, 2.5),
+          motion: str('--mt-motion', 'drift'),
+          motionSpeed: clamp(num('--mt-motionSpeed', 1), 0.2, 4),
+        };
+      }
+
+      let params = readCssVars();
+
+      function buildFallbackCanvas() {
+        const fc = document.createElement('canvas');
+        fc.width = 640;
+        fc.height = 420;
+        const fctx = fc.getContext('2d');
+        const sky = fctx.createLinearGradient(0, 0, 0, 260);
+        sky.addColorStop(0, '#12243f');
+        sky.addColorStop(0.55, '#34689a');
+        sky.addColorStop(1, '#efac6c');
+        fctx.fillStyle = sky;
+        fctx.fillRect(0, 0, 640, 420);
+
+        fctx.fillStyle = '#fff2cb';
+        fctx.beginPath();
+        fctx.arc(460, 118, 52, 0, Math.PI * 2);
+        fctx.fill();
+
+        fctx.fillStyle = '#253a58';
+        fctx.beginPath();
+        fctx.moveTo(0, 295);
+        fctx.lineTo(160, 168);
+        fctx.lineTo(318, 274);
+        fctx.lineTo(486, 150);
+        fctx.lineTo(640, 276);
+        fctx.lineTo(640, 420);
+        fctx.lineTo(0, 420);
+        fctx.closePath();
+        fctx.fill();
+        return fc;
+      }
+
+      function isCrossOriginUrl(url) {
+        try {
+          const u = new URL(url, window.location.href);
+          return u.origin !== window.location.origin;
+        } catch {
+          return false;
+        }
+      }
+
+      function resolveNotice(kind) {
+        const isFile = window.location.protocol === 'file:';
+        if (kind === 'tainted') {
+          if (isFile) {
+            return '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。';
+          }
+          return '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。';
+        }
+        if (isFile) {
+          return '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。';
+        }
+        return '没找到图片，现在显示的是示意图。请检查代码里的图片路径。';
+      }
+
+      function drawFallbackNotice() {
+        if (!usingFallback || !fallbackNotice || THUMB_SCALE > 1) return;
+        ctx.save();
+        ctx.font = '12px system-ui, -apple-system, sans-serif';
+        const padX = 10;
+        const maxW = Math.max(160, W - 32);
+        const metrics = ctx.measureText(fallbackNotice);
+        const boxW = Math.min(maxW, metrics.width + padX * 2);
+        ctx.fillStyle = 'rgba(10, 12, 16, 0.76)';
+        ctx.fillRect(14, H - 36, boxW, 24);
+        ctx.fillStyle = 'rgba(236, 240, 248, 0.88)';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fallbackNotice, 14 + padX, H - 24, boxW - padX * 2);
+        ctx.restore();
+      }
+
+      function drawCover(targetCtx, src, dstW, dstH) {
+        const sw = src.naturalWidth || src.width || 1;
+        const sh = src.naturalHeight || src.height || 1;
+        const scale = Math.max(dstW / sw, dstH / sh);
+        const dw = sw * scale;
+        const dh = sh * scale;
+        const dx = (dstW - dw) * 0.5;
+        const dy = (dstH - dh) * 0.5;
+        targetCtx.clearRect(0, 0, dstW, dstH);
+        targetCtx.drawImage(src, dx, dy, dw, dh);
+      }
+
+      function rebuildSampleBuffer() {
+        if (!sourceImg || W <= 0 || H <= 0) return;
+        sampleW = Math.max(40, Math.round(W * 0.36));
+        sampleH = Math.max(40, Math.round(H * 0.36));
+        sampleCanvas.width = sampleW;
+        sampleCanvas.height = sampleH;
+        sampleCtx.imageSmoothingEnabled = true;
+        drawCover(sampleCtx, sourceImg, sampleW, sampleH);
+        try {
+          sampleData = sampleCtx.getImageData(0, 0, sampleW, sampleH).data;
+        } catch {
+          usingFallback = true;
+          fallbackNotice = resolveNotice('tainted');
+          sourceImg = buildFallbackCanvas();
+          drawCover(sampleCtx, sourceImg, sampleW, sampleH);
+          sampleData = sampleCtx.getImageData(0, 0, sampleW, sampleH).data;
+        }
+        plateKey = '';
+      }
+
+      function ensurePlates() {
+        if (!sampleData) return;
+        const pitch = Math.max(5.5, params.pitch * THUMB_SCALE);
+        const key = `${W}x${H}|${pitch.toFixed(1)}|${params.contrast.toFixed(2)}`;
+        if (key === plateKey && plates) return;
+        plateKey = key;
+
+        const cFactor = params.contrast;
+        plates = CMYK_SPEC.map((spec, idx) => {
+          const pts = rotatedGrid(W, H, pitch, spec.angle);
+          const n = pts.length / 2;
+          const ink = new Float32Array(n);
+          const jx = new Float32Array(n);
+          const jy = new Float32Array(n);
+          for (let i = 0; i < n; i++) {
+            const x = pts[i * 2];
+            const y = pts[i * 2 + 1];
+            const sx = clamp(Math.round((x / W) * (sampleW - 1)), 0, sampleW - 1);
+            const sy = clamp(Math.round((y / H) * (sampleH - 1)), 0, sampleH - 1);
+            const p = (sy * sampleW + sx) * 4;
+            if (sampleData[p + 3] < 32) {
+              ink[i] = 0;
+              continue;
+            }
+            const r = clamp((sampleData[p] / 255 - 0.5) * cFactor + 0.5, 0, 1) * 255;
+            const g = clamp((sampleData[p + 1] / 255 - 0.5) * cFactor + 0.5, 0, 1) * 255;
+            const b = clamp((sampleData[p + 2] / 255 - 0.5) * cFactor + 0.5, 0, 1) * 255;
+            const cmyk = rgbToCmyk(r, g, b);
+            ink[i] = cmyk[spec.ch];
+            jx[i] = hash2(i, idx, 61) - 0.5;
+            jy[i] = hash2(i, idx, 83) - 0.5;
+          }
+          return { spec, pts, ink, jx, jy };
+        });
+      }
+
+      function isAnimated() {
+        return !reducedMotion && params.motion !== 'none';
+      }
+
+      function renderFrame(nowMs) {
+        ctx.fillStyle = params.paperColor;
+        ctx.fillRect(0, 0, W, H);
+        if (!imageReady || !sampleData) return;
+
+        ensurePlates();
+
+        const pitch = Math.max(5.5, params.pitch * THUMB_SCALE);
+        const edge = params.dotEdge;
+        const inkAmt = params.inkAmount;
+        const mis = params.misregister * (THUMB_SCALE > 1 ? 1.15 : 1);
+        const motion = reducedMotion ? 'none' : params.motion;
+        const t = (nowMs * 0.001) * params.motionSpeed;
+        const TWO_PI = Math.PI * 2;
+
+        const breathe = motion === 'breathe' ? 0.93 + 0.1 * Math.sin(t * 2.1) : 1;
+        const baseMaxR = pitch * 0.64 * inkAmt * breathe;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'multiply';
+
+        for (let pIdx = 0; pIdx < plates.length; pIdx++) {
+          const pl = plates[pIdx];
+          const sp = pl.spec;
+          let shiftX = sp.dx * mis;
+          let shiftY = sp.dy * mis;
+          if (motion === 'drift' && pIdx < 3) {
+            const ang = t * 1.4 + pIdx * 2.094;
+            const amp = Math.max(0.8, mis * 0.55 + 0.8);
+            shiftX += Math.cos(ang) * amp;
+            shiftY += Math.sin(ang * 1.15) * amp;
+          }
+
+          const pts = pl.pts;
+          const ink = pl.ink;
+          const n = ink.length;
+
+          if (edge === 'soft' || edge === 'bleed') {
+            // 先批量画一层外圈淡晕，模拟纸面吸墨柔边或晕染墨滴
+            ctx.fillStyle = `rgba(${sp.rgb}, ${edge === 'bleed' ? '0.34' : '0.26'})`;
+            ctx.beginPath();
+            const haloMul = edge === 'bleed' ? 1.32 : 1.16;
+            for (let i = 0; i < n; i++) {
+              const v = ink[i];
+              if (v < 0.04) continue;
+              const r = Math.sqrt(v) * baseMaxR * haloMul;
+              if (r < 0.4) continue;
+              const bx = edge === 'bleed' ? pl.jx[i] * pitch * 0.28 : 0;
+              const by = edge === 'bleed' ? pl.jy[i] * pitch * 0.28 : 0;
+              const cx = pts[i * 2] + shiftX + bx;
+              const cy = pts[i * 2 + 1] + shiftY + by;
+              ctx.moveTo(cx + r, cy);
+              ctx.arc(cx, cy, r, 0, TWO_PI);
+            }
+            ctx.fill();
+          }
+
+          // 再批量画主墨核
+          ctx.fillStyle = `rgba(${sp.rgb}, ${edge === 'hard' ? '0.94' : '0.84'})`;
+          ctx.beginPath();
+          const coreMul = edge === 'bleed' ? 0.9 : edge === 'soft' ? 0.92 : 1;
+          for (let i = 0; i < n; i++) {
+            const v = ink[i];
+            if (v < 0.03) continue;
+            const r = Math.sqrt(v) * baseMaxR * coreMul;
+            if (r < 0.35) continue;
+            const cx = pts[i * 2] + shiftX;
+            const cy = pts[i * 2 + 1] + shiftY;
+            ctx.moveTo(cx + r, cy);
+            ctx.arc(cx, cy, r, 0, TWO_PI);
+          }
+          ctx.fill();
+        }
+
+        ctx.restore();
+        drawFallbackNotice();
+      }
+
+      let lastFrameTime = 0;
+      function loop(now) {
+        rafId = 0;
+        if (document.hidden) return;
+        if (now - lastFrameTime >= (THUMB_SCALE > 1 ? 85 : 32)) {
+          lastFrameTime = now;
+          renderFrame(now);
+        }
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function scheduleRender() {
+        if (document.hidden) return;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        lastFrameTime = 0;
+        renderFrame(performance.now());
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = Math.max(1, window.innerWidth);
+        H = Math.max(1, window.innerHeight);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (imageReady) {
+          rebuildSampleBuffer();
+          scheduleRender();
+        } else {
+          ctx.fillStyle = params.paperColor;
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
+
+      function loadImage(url) {
+        imageReady = false;
+        usingFallback = false;
+        fallbackNotice = '';
+        plateKey = '';
+        ctx.fillStyle = params.paperColor;
+        ctx.fillRect(0, 0, W || window.innerWidth, H || window.innerHeight);
+
+        const img = new Image();
+        if (isCrossOriginUrl(url)) img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          sourceImg = img;
+          imageReady = true;
+          rebuildSampleBuffer();
+          scheduleRender();
+        };
+        img.onerror = () => {
+          usingFallback = true;
+          fallbackNotice = resolveNotice(isCrossOriginUrl(url) ? 'tainted' : 'missing');
+          sourceImg = buildFallbackCanvas();
+          imageReady = true;
+          rebuildSampleBuffer();
+          scheduleRender();
+        };
+        img.src = url;
+      }
+
+      const observer = new MutationObserver(() => {
+        params = readCssVars();
+        scheduleRender();
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+
+      window.addEventListener('resize', resize);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else {
+          scheduleRender();
+        }
+      });
+      reducedQuery.addEventListener('change', (e) => {
+        reducedMotion = e.matches;
+        scheduleRender();
+      });
+
+      resize();
+      loadImage(CONFIG.photo);
+    </script>
+  </body>
+</html>

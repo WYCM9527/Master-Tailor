@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>交叉排线画</title>
+    <style>
+      :root {
+        --mt-bg: #f3eee3; /* 画布底色 */
+        --mt-pitch: 7px; /* 线距 */
+        --mt-layers: 4; /* 排线层数 */
+        --mt-angle: 28deg; /* 排线角度 */
+        --mt-lineWidth: 1.1px; /* 线的粗细 */
+        --mt-inkColor: #223247; /* 油墨颜色 */
+        --mt-paperColor: #f3eee3; /* 纸张颜色 */
+        --mt-contrast: 1.3; /* 对比度 */
+        --mt-motion: wobble; /* 动效 */
+        --mt-motionSpeed: 1; /* 动效速度 */
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-paperColor);
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <script>
+      /* 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。 */
+      const CONFIG = {
+        photo: '/samples/sample-6.webp', // 图片
+      };
+
+      let THUMB_SCALE = 1;
+      /* @mt:thumb-start */
+      if (window.__MT_ENV && window.__MT_ENV.thumb) {
+        THUMB_SCALE = 1.65;
+      }
+      /* @mt:thumb-end */
+
+      const canvas = document.getElementById('c');
+      const ctx = canvas.getContext('2d');
+      const sampleCanvas = document.createElement('canvas');
+      const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+      const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      let reducedMotion = reducedQuery.matches;
+
+      let W = 0;
+      let H = 0;
+      let dpr = 1;
+      let sampleW = 0;
+      let sampleH = 0;
+      let sampleData = null;
+
+      let sourceImg = null;
+      let usingFallback = false;
+      let fallbackNotice = '';
+      let imageReady = false;
+      let rafId = 0;
+      let lastFrameKey = '';
+
+      // 四层排线相对角度差与落笔灰阶阈值（由浅调到最深暗部逐层叠加）
+      const LAYER_OFFSETS = [0, -56, 44, 92];
+      const LAYER_THRESHOLDS = [0.18, 0.39, 0.6, 0.78];
+
+      // 内部依赖：无
+      function hash2(x, y, seed = 0) {
+        let h = (seed | 0) ^ 0x2545f491;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        h = ((h ^ (h >>> 16)) + (x | 0)) | 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        h = ((h ^ (h >>> 16)) + (y | 0)) | 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+      }
+
+      const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+
+      function hexToRgb(hex) {
+        const s = (hex || '').trim().replace('#', '');
+        if (s.length === 3) {
+          return [
+            parseInt(s[0] + s[0], 16) || 0,
+            parseInt(s[1] + s[1], 16) || 0,
+            parseInt(s[2] + s[2], 16) || 0,
+          ];
+        }
+        const n = parseInt(s, 16);
+        if (Number.isNaN(n)) return [34, 50, 71];
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      }
+
+      const luma01 = (r, g, b) => (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+      function readCssVars() {
+        const s = getComputedStyle(document.documentElement);
+        const num = (k, fb) => {
+          const v = parseFloat(s.getPropertyValue(k));
+          return Number.isFinite(v) ? v : fb;
+        };
+        const str = (k, fb) => s.getPropertyValue(k).trim() || fb;
+        return {
+          pitch: clamp(num('--mt-pitch', 7), 4, 30),
+          layers: Math.round(clamp(num('--mt-layers', 4), 1, 4)),
+          angle: clamp(num('--mt-angle', 28), 0, 90),
+          lineWidth: clamp(num('--mt-lineWidth', 1.1), 0.4, 4),
+          inkColor: str('--mt-inkColor', '#223247'),
+          paperColor: str('--mt-paperColor', '#f3eee3'),
+          contrast: clamp(num('--mt-contrast', 1.3), 0.4, 2.5),
+          motion: str('--mt-motion', 'wobble'),
+          motionSpeed: clamp(num('--mt-motionSpeed', 1), 0.2, 4),
+        };
+      }
+
+      let params = readCssVars();
+
+      function buildFallbackCanvas() {
+        const fc = document.createElement('canvas');
+        fc.width = 640;
+        fc.height = 420;
+        const fctx = fc.getContext('2d');
+        const sky = fctx.createLinearGradient(0, 0, 0, 260);
+        sky.addColorStop(0, '#12243f');
+        sky.addColorStop(0.55, '#34689a');
+        sky.addColorStop(1, '#efac6c');
+        fctx.fillStyle = sky;
+        fctx.fillRect(0, 0, 640, 420);
+
+        fctx.fillStyle = '#fff2cb';
+        fctx.beginPath();
+        fctx.arc(460, 118, 52, 0, Math.PI * 2);
+        fctx.fill();
+
+        fctx.fillStyle = '#253a58';
+        fctx.beginPath();
+        fctx.moveTo(0, 295);
+        fctx.lineTo(160, 168);
+        fctx.lineTo(318, 274);
+        fctx.lineTo(486, 150);
+        fctx.lineTo(640, 276);
+        fctx.lineTo(640, 420);
+        fctx.lineTo(0, 420);
+        fctx.closePath();
+        fctx.fill();
+        return fc;
+      }
+
+      function isCrossOriginUrl(url) {
+        try {
+          const u = new URL(url, window.location.href);
+          return u.origin !== window.location.origin;
+        } catch {
+          return false;
+        }
+      }
+
+      function resolveNotice(kind) {
+        const isFile = window.location.protocol === 'file:';
+        if (kind === 'tainted') {
+          if (isFile) {
+            return '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。';
+          }
+          return '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。';
+        }
+        if (isFile) {
+          return '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。';
+        }
+        return '没找到图片，现在显示的是示意图。请检查代码里的图片路径。';
+      }
+
+      function drawFallbackNotice() {
+        if (!usingFallback || !fallbackNotice || THUMB_SCALE > 1) return;
+        ctx.save();
+        ctx.font = '12px system-ui, -apple-system, sans-serif';
+        const padX = 10;
+        const maxW = Math.max(160, W - 32);
+        const metrics = ctx.measureText(fallbackNotice);
+        const boxW = Math.min(maxW, metrics.width + padX * 2);
+        ctx.fillStyle = 'rgba(10, 12, 16, 0.76)';
+        ctx.fillRect(14, H - 36, boxW, 24);
+        ctx.fillStyle = 'rgba(236, 240, 248, 0.88)';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fallbackNotice, 14 + padX, H - 24, boxW - padX * 2);
+        ctx.restore();
+      }
+
+      function drawCover(targetCtx, src, dstW, dstH) {
+        const sw = src.naturalWidth || src.width || 1;
+        const sh = src.naturalHeight || src.height || 1;
+        const scale = Math.max(dstW / sw, dstH / sh);
+        const dw = sw * scale;
+        const dh = sh * scale;
+        const dx = (dstW - dw) * 0.5;
+        const dy = (dstH - dh) * 0.5;
+        targetCtx.clearRect(0, 0, dstW, dstH);
+        targetCtx.drawImage(src, dx, dy, dw, dh);
+      }
+
+      function rebuildSampleBuffer() {
+        if (!sourceImg || W <= 0 || H <= 0) return;
+        sampleW = Math.max(48, Math.round(W * 0.35));
+        sampleH = Math.max(48, Math.round(H * 0.35));
+        sampleCanvas.width = sampleW;
+        sampleCanvas.height = sampleH;
+        sampleCtx.imageSmoothingEnabled = true;
+        drawCover(sampleCtx, sourceImg, sampleW, sampleH);
+        try {
+          sampleData = sampleCtx.getImageData(0, 0, sampleW, sampleH).data;
+        } catch {
+          usingFallback = true;
+          fallbackNotice = resolveNotice('tainted');
+          sourceImg = buildFallbackCanvas();
+          drawCover(sampleCtx, sourceImg, sampleW, sampleH);
+          sampleData = sampleCtx.getImageData(0, 0, sampleW, sampleH).data;
+        }
+      }
+
+      function isAnimated() {
+        return !reducedMotion && params.motion !== 'none';
+      }
+
+      function renderFrame(nowMs, force = false) {
+        if (!imageReady || !sampleData) {
+          ctx.fillStyle = params.paperColor;
+          ctx.fillRect(0, 0, W, H);
+          return;
+        }
+
+        const motion = reducedMotion ? 'none' : params.motion;
+        const t = (nowMs * 0.001) * params.motionSpeed;
+        const tick = motion === 'wobble' ? Math.floor(t * 6.5) : 0;
+        const fKey = `${W}x${H}|${params.pitch}|${params.layers}|${params.angle}|${params.lineWidth}|${params.inkColor}|${params.paperColor}|${params.contrast}|${motion}|${tick}`;
+        if (!force && fKey === lastFrameKey) return;
+        lastFrameKey = fKey;
+
+        ctx.fillStyle = params.paperColor;
+        ctx.fillRect(0, 0, W, H);
+
+        const pitch = Math.max(3.8, params.pitch * THUMB_SCALE);
+        const numLayers = params.layers;
+        const baseAngle = params.angle;
+        const lw = params.lineWidth * (THUMB_SCALE > 1 ? 1.25 : 1);
+        const cFactor = params.contrast;
+
+        const inkRgb = hexToRgb(params.inkColor);
+        const paperRgb = hexToRgb(params.paperColor);
+        // 正片规则：墨比纸暗（铜版/钢笔）时暗部叠线密，墨比纸亮（粉笔黑板）时亮部叠线密
+        const inkDarker =
+          luma01(inkRgb[0], inkRgb[1], inkRgb[2]) <= luma01(paperRgb[0], paperRgb[1], paperRgb[2]);
+
+        const cx = W * 0.5;
+        const cy = H * 0.5;
+        const diag = Math.hypot(cx, cy) + pitch;
+        const segStep = Math.max(5, pitch * 0.85);
+
+        ctx.strokeStyle = params.inkColor;
+        ctx.lineWidth = lw;
+        ctx.lineCap = 'round';
+
+        for (let l = 0; l < numLayers; l++) {
+          // 层数少时自动匀开灰阶阈值，保证单层或两层也能覆盖完整明暗
+          const thresh =
+            numLayers === 1
+              ? 0.34
+              : numLayers === 2
+                ? [0.24, 0.58][l]
+                : numLayers === 3
+                  ? [0.2, 0.46, 0.72][l]
+                  : LAYER_THRESHOLDS[l];
+
+          const rad = ((baseAngle + LAYER_OFFSETS[l]) * Math.PI) / 180;
+          const dx = Math.cos(rad);
+          const dy = Math.sin(rad);
+          const nx = -dy;
+          const ny = dx;
+
+          const lineCount = Math.ceil((diag * 2) / pitch);
+          ctx.globalAlpha = l === 0 ? 0.84 : 0.88;
+          ctx.beginPath();
+
+          for (let k = -lineCount; k <= lineCount; k++) {
+            const d = (k * 0.5) * pitch;
+            if (Math.abs(d) > diag) continue;
+            const ox = cx + nx * d;
+            const oy = cy + ny * d;
+            const phase = hash2(k, l + tick * 7, 53) * 6.283;
+            const wobAmp = motion === 'wobble' ? 0.95 : 0.42;
+
+            let penDown = false;
+            for (let s = -diag; s <= diag; s += segStep) {
+              const wob = Math.sin(s * 0.045 + phase) * wobAmp;
+              const px = ox + dx * s + nx * wob;
+              const py = oy + dy * s + ny * wob;
+              if (px < -2 || px > W + 2 || py < -2 || py > H + 2) {
+                penDown = false;
+                continue;
+              }
+              const sx = clamp(Math.round((px / W) * (sampleW - 1)), 0, sampleW - 1);
+              const sy = clamp(Math.round((py / H) * (sampleH - 1)), 0, sampleH - 1);
+              const idx = (sy * sampleW + sx) * 4;
+              if (sampleData[idx + 3] < 32) {
+                penDown = false;
+                continue;
+              }
+              const lum = clamp(
+                (luma01(sampleData[idx], sampleData[idx + 1], sampleData[idx + 2]) - 0.5) *
+                  cFactor +
+                  0.5,
+                0,
+                1,
+              );
+              const tone = inkDarker ? 1 - lum : lum;
+              if (tone >= thresh) {
+                if (!penDown) {
+                  ctx.moveTo(px, py);
+                  penDown = true;
+                } else {
+                  ctx.lineTo(px, py);
+                }
+              } else {
+                penDown = false;
+              }
+            }
+          }
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+
+        drawFallbackNotice();
+      }
+
+      let lastFrameTime = 0;
+      function loop(now) {
+        rafId = 0;
+        if (document.hidden) return;
+        if (now - lastFrameTime >= (THUMB_SCALE > 1 ? 85 : 32)) {
+          lastFrameTime = now;
+          renderFrame(now);
+        }
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function scheduleRender() {
+        if (document.hidden) return;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        lastFrameTime = 0;
+        renderFrame(performance.now(), true);
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = Math.max(1, window.innerWidth);
+        H = Math.max(1, window.innerHeight);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (imageReady) {
+          rebuildSampleBuffer();
+          scheduleRender();
+        } else {
+          ctx.fillStyle = params.paperColor;
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
+
+      function loadImage(url) {
+        imageReady = false;
+        usingFallback = false;
+        fallbackNotice = '';
+        ctx.fillStyle = params.paperColor;
+        ctx.fillRect(0, 0, W || window.innerWidth, H || window.innerHeight);
+
+        const img = new Image();
+        if (isCrossOriginUrl(url)) img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          sourceImg = img;
+          imageReady = true;
+          rebuildSampleBuffer();
+          scheduleRender();
+        };
+        img.onerror = () => {
+          usingFallback = true;
+          fallbackNotice = resolveNotice(isCrossOriginUrl(url) ? 'tainted' : 'missing');
+          sourceImg = buildFallbackCanvas();
+          imageReady = true;
+          rebuildSampleBuffer();
+          scheduleRender();
+        };
+        img.src = url;
+      }
+
+      const observer = new MutationObserver(() => {
+        params = readCssVars();
+        scheduleRender();
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+
+      window.addEventListener('resize', resize);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else {
+          scheduleRender();
+        }
+      });
+      reducedQuery.addEventListener('change', (e) => {
+        reducedMotion = e.matches;
+        scheduleRender();
+      });
+
+      resize();
+      loadImage(CONFIG.photo);
+    </script>
+  </body>
+</html>

@@ -48,7 +48,7 @@
       const BASEPLATE = '#12151a';
       let THUMB_SCALE = 1;
       /* @mt:thumb-start */
-      if (window.__MT_ENV === 'thumb') {
+      if (window.__MT_ENV && window.__MT_ENV.thumb) {
         THUMB_SCALE = 1.65;
       }
       /* @mt:thumb-end */
@@ -589,7 +589,7 @@
       function loop(now) {
         rafId = 0;
         if (document.hidden) return;
-        if (now - lastFrameTime >= 32) {
+        if (now - lastFrameTime >= (THUMB_SCALE > 1 ? 85 : 32)) {
           lastFrameTime = now;
           renderFrame(now);
         }
