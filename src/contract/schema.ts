@@ -146,6 +146,7 @@ export const effectMetaSchema = z
       'loading',
       'progress',
       'canvas',
+      'ascii',
     ]),
     sub: z.string().min(1),
     tags: z.array(z.string().min(1)).min(1).max(6),

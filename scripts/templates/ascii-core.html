@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="zh-CN">
+  <!--
+  ASCII效果起步母版（内容生产参考，不参与构建）
+
+  「ASCII效果」分类下的 18 张图片重绘卡共享这份骨架，各卡只替换「重绘层 renderGrid」与专属参数：
+  - 画布铺满视口；图片按 cover 铺满裁切后一次性缩小采样成网格，只在图片、格子大小、窗口尺寸变化时重采
+  - 透明像素（alpha < 64）记为留空，绘制时跳过以露出底色或垫底画面
+  - 读像素包在 try/catch 里；加载失败或浏览器禁止读取像素时切换内置几何风景示意图并在左下角提示原因
+  - 除「图片」「字符表」外一律走 CSS 变量，监听根节点 style 变化即时重读重画，不依赖站内预览消息
+  - 静止时只在参数/尺寸变化时画一帧；有动效时约 30 帧/秒；后台标签页暂停；prefers-reduced-motion 下静止
+  - 「模糊原图」直接把低分辨率采样画布平滑放大铺底，不用滤镜；正片规则按前景色与底色亮度关系自动决定
+  - @mt:thumb 演示块内放大格子，__MT_ENV 不出现在块外
+-->
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ASCII效果核心母版</title>
+    <style>
+      :root {
+        /* ===== 可调参数（由裁缝大师写入当前值，也可手动修改） ===== */
+        --mt-bg: #0a0a0f; /* 舞台页面底色 */
+        --mt-cell: 11px; /* 格子大小 */
+        --mt-colored: 0; /* 按原图上色：1 开启 / 0 关闭 */
+        --mt-color: #7cf49a; /* 单色颜色 */
+        --mt-backdrop: solid; /* 垫底画面：solid 纯底色 / blur 模糊原图 / clear 清晰原图 */
+        --mt-surface: #080d0b; /* 底色 */
+        --mt-contrast: 1.1; /* 对比度 */
+        --mt-motion: wave; /* 动效：none 静止 / reveal 进场 / sweep 扫光 / wave 波浪 */
+        --mt-speed: 1; /* 动效速度 */
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-bg);
+      }
+
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      .mt-tip {
+        position: fixed;
+        left: 14px;
+        bottom: 12px;
+        z-index: 2;
+        max-width: calc(100vw - 28px);
+        padding: 4px 10px;
+        border-radius: 4px;
+        background: rgba(10, 10, 15, 0.74);
+        color: rgba(255, 255, 255, 0.88);
+        font:
+          12px/1.5 -apple-system,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        pointer-events: none;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        canvas {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="mtCanvas" role="img" aria-label="图片重绘画面"></canvas>
+    <div id="mtTip" class="mt-tip" hidden></div>
+    <script>
+      // 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。
+      const CONFIG = {
+        photo: '/samples/sample-1.webp', // 图片
+      };
+
+      (function () {
+        const canvas = document.getElementById('mtCanvas');
+        const ctx = canvas.getContext('2d');
+        const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+        let reduceMotion = motionQuery.matches;
+
+        let thumbScale = 1;
+        /* @mt:thumb-start */
+        if (window.__MT_ENV && window.__MT_ENV.thumb) {
+          thumbScale = 1.65;
+        }
+        /* @mt:thumb-end */
+
+        // ===== 读不到图片时的内置示意图与提示（不需要提示小字可整段删掉 showFallbackTip） =====
+        const tipEl = document.getElementById('mtTip');
+        const FALLBACK_TEXT = {
+          fileMissing:
+            '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。',
+          fileBlocked:
+            '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。',
+          webMissing: '没找到图片，现在显示的是示意图。请检查代码里的图片路径。',
+          webBlocked:
+            '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
+        };
+        function showFallbackTip(kind) {
+          if (!tipEl) return;
+          tipEl.textContent = FALLBACK_TEXT[kind] || '';
+          tipEl.hidden = !tipEl.textContent;
+        }
+        function buildDemoScene() {
+          const c = document.createElement('canvas');
+          const w = 640;
+          const h = 480;
+          c.width = w;
+          c.height = h;
+          const g = c.getContext('2d');
+          // 暮色渐变天幕
+          const sky = g.createLinearGradient(0, 0, 0, h * 0.68);
+          sky.addColorStop(0, '#0d1b3e');
+          sky.addColorStop(0.52, '#2d4678');
+          sky.addColorStop(1, '#f0a36a');
+          g.fillStyle = sky;
+          g.fillRect(0, 0, w, h);
+          // 圆月与柔光晕
+          const glow = g.createRadialGradient(w * 0.7, h * 0.25, 12, w * 0.7, h * 0.25, 120);
+          glow.addColorStop(0, 'rgba(255, 248, 220, 1)');
+          glow.addColorStop(0.35, 'rgba(255, 224, 168, 0.55)');
+          glow.addColorStop(1, 'rgba(255, 200, 140, 0)');
+          g.fillStyle = glow;
+          g.fillRect(0, 0, w, h);
+          g.fillStyle = '#fff9e2';
+          g.beginPath();
+          g.arc(w * 0.7, h * 0.25, 34, 0, Math.PI * 2);
+          g.fill();
+          // 远中近三层几何山峦
+          const ridges = [
+            {
+              fill: '#3c4d7a',
+              pts: [
+                [0, 0.56],
+                [0.18, 0.42],
+                [0.36, 0.52],
+                [0.58, 0.34],
+                [0.82, 0.49],
+                [1, 0.41],
+              ],
+            },
+            {
+              fill: '#233054',
+              pts: [
+                [0, 0.64],
+                [0.24, 0.48],
+                [0.46, 0.6],
+                [0.72, 0.46],
+                [0.9, 0.57],
+                [1, 0.53],
+              ],
+            },
+            {
+              fill: '#12192e',
+              pts: [
+                [0, 0.7],
+                [0.15, 0.6],
+                [0.35, 0.68],
+                [0.54, 0.58],
+                [0.78, 0.67],
+                [1, 0.61],
+              ],
+            },
+          ];
+          for (const layer of ridges) {
+            g.fillStyle = layer.fill;
+            g.beginPath();
+            g.moveTo(0, h * 0.72);
+            for (const p of layer.pts) g.lineTo(p[0] * w, p[1] * h);
+            g.lineTo(w, h * 0.72);
+            g.closePath();
+            g.fill();
+          }
+          // 湖面与波光条纹
+          const lake = g.createLinearGradient(0, h * 0.68, 0, h);
+          lake.addColorStop(0, '#364b74');
+          lake.addColorStop(0.5, '#1b2847');
+          lake.addColorStop(1, '#0b1020');
+          g.fillStyle = lake;
+          g.fillRect(0, h * 0.68, w, h * 0.32);
+          g.fillStyle = 'rgba(255, 232, 182, 0.72)';
+          for (let i = 0; i < 14; i++) {
+            const y = h * (0.7 + i * 0.02);
+            const rw = Math.max(10, 68 - i * 3.8 + (i % 3) * 9);
+            g.fillRect(w * 0.7 - rw / 2, y, rw, 2.5);
+          }
+          // 左前景几何礁石与松塔
+          g.fillStyle = '#090d18';
+          g.beginPath();
+          g.moveTo(0, h);
+          g.lineTo(0, h * 0.75);
+          g.lineTo(w * 0.28, h * 0.84);
+          g.lineTo(w * 0.36, h);
+          g.closePath();
+          g.fill();
+          for (const tx of [0.09, 0.17, 0.23]) {
+            const baseY = h * 0.83;
+            const th = tx === 0.17 ? 96 : 68;
+            g.beginPath();
+            g.moveTo(w * tx, baseY - th);
+            g.lineTo(w * tx - th * 0.28, baseY);
+            g.lineTo(w * tx + th * 0.28, baseY);
+            g.closePath();
+            g.fill();
+          }
+          return c;
+        }
+
+        // ===== 工具函数 =====
+        function clamp01(v) {
+          return v < 0 ? 0 : v > 1 ? 1 : v;
+        }
+        function parseHex(hex) {
+          const s = (hex || '#000000').trim().replace('#', '');
+          const n = parseInt(s.length === 3 ? s[0] + s[0] + s[1] + s[1] + s[2] + s[2] : s, 16);
+          if (Number.isNaN(n)) return [0, 0, 0];
+          return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        }
+        function relLum(rgb) {
+          return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+        }
+        function hash2(x, y, seed) {
+          let h = (x | 0) * 374761393 + (y | 0) * 668265263 + (seed | 0) * 1442695041;
+          h = (h ^ (h >>> 13)) * 1274126177;
+          return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        }
+
+        // ===== 参数状态（CSS 变量即时热更新） =====
+        const state = {
+          cell: 11,
+          colored: false,
+          color: '#7cf49a',
+          colorRgb: [124, 244, 154],
+          backdrop: 'solid',
+          surface: '#080d0b',
+          surfaceRgb: [8, 13, 11],
+          contrast: 1.1,
+          motion: 'wave',
+          speed: 1,
+        };
+
+        function readCssVars() {
+          const cs = getComputedStyle(document.documentElement);
+          const num = (k, fb) => {
+            const v = parseFloat(cs.getPropertyValue(k));
+            return Number.isFinite(v) ? v : fb;
+          };
+          const str = (k, fb) => cs.getPropertyValue(k).trim() || fb;
+          state.cell = Math.max(4, num('--mt-cell', 11));
+          state.colored = str('--mt-colored', '0') !== '0';
+          state.color = str('--mt-color', '#7cf49a');
+          state.colorRgb = parseHex(state.color);
+          state.backdrop = str('--mt-backdrop', 'solid');
+          state.surface = str('--mt-surface', '#080d0b');
+          state.surfaceRgb = parseHex(state.surface);
+          state.contrast = num('--mt-contrast', 1.1);
+          state.motion = str('--mt-motion', 'wave');
+          state.speed = num('--mt-speed', 1);
+        }
+
+        // ===== 视口与网格采样缓存 =====
+        let W = 0;
+        let H = 0;
+        let dpr = 1;
+        let sourceDrawable = null;
+        let srcW = 0;
+        let srcH = 0;
+        let cols = 0;
+        let rows = 0;
+        let cw = 11;
+        let ch = 11;
+        let gridRgba = null;
+        let gridLum = null;
+        let gridAlpha = null;
+        let blurCanvas = null;
+
+        const offCanvas = document.createElement('canvas');
+        const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+        function resizeViewport() {
+          W = Math.max(1, window.innerWidth);
+          H = Math.max(1, window.innerHeight);
+          dpr = Math.min(2, window.devicePixelRatio || 1);
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function drawCover(targetCtx, tw, th) {
+          const s = Math.max(tw / srcW, th / srcH);
+          const dw = srcW * s;
+          const dh = srcH * s;
+          targetCtx.clearRect(0, 0, tw, th);
+          targetCtx.drawImage(sourceDrawable, (tw - dw) / 2, (th - dh) / 2, dw, dh);
+        }
+
+        function resample() {
+          if (!sourceDrawable || W < 1 || H < 1) return false;
+          const effCell = state.cell * thumbScale;
+          cw = effCell;
+          ch = effCell;
+          cols = Math.max(1, Math.ceil(W / cw));
+          rows = Math.max(1, Math.ceil(H / ch));
+
+          offCanvas.width = cols;
+          offCanvas.height = rows;
+          drawCover(offCtx, cols, rows);
+
+          let data;
+          try {
+            data = offCtx.getImageData(0, 0, cols, rows).data;
+          } catch {
+            return false;
+          }
+
+          const total = cols * rows;
+          gridRgba = new Uint8ClampedArray(data);
+          gridLum = new Float32Array(total);
+          gridAlpha = new Uint8Array(total);
+          for (let i = 0; i < total; i++) {
+            const o = i * 4;
+            const a = data[o + 3];
+            gridAlpha[i] = a >= 64 ? 1 : 0;
+            gridLum[i] = (0.2126 * data[o] + 0.7152 * data[o + 1] + 0.0722 * data[o + 2]) / 255;
+          }
+
+          // 低分辨率平滑垫底图（用于「模糊原图」，避免使用慢滤镜）
+          if (!blurCanvas) blurCanvas = document.createElement('canvas');
+          const bw = Math.max(16, Math.min(64, Math.round(W / 24)));
+          const bh = Math.max(12, Math.round((bw * H) / W));
+          blurCanvas.width = bw;
+          blurCanvas.height = bh;
+          const bctx = blurCanvas.getContext('2d');
+          drawCover(bctx, bw, bh);
+          return true;
+        }
+
+        // ===== 垫底与正片规则 =====
+        function drawBackdrop() {
+          ctx.fillStyle = state.surface;
+          ctx.fillRect(0, 0, W, H);
+          if (!sourceDrawable) return;
+          if (state.backdrop === 'blur' && blurCanvas) {
+            ctx.save();
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(blurCanvas, 0, 0, W, H);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+            ctx.fillRect(0, 0, W, H);
+            ctx.restore();
+          } else if (state.backdrop === 'clear') {
+            ctx.save();
+            drawCover(ctx, W, H);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+            ctx.fillRect(0, 0, W, H);
+            ctx.restore();
+          }
+        }
+
+        function shouldInvertForPositive() {
+          if (state.backdrop !== 'solid') {
+            return !state.colored && relLum(state.colorRgb) < 0.22;
+          }
+          const bgL = relLum(state.surfaceRgb);
+          if (!state.colored) return relLum(state.colorRgb) < bgL;
+          return bgL > 0.55;
+        }
+
+        // ===== 重绘层（各效果卡替换此处逻辑） =====
+        function renderGrid(now, animStart) {
+          drawBackdrop();
+          if (!gridLum) return true;
+
+          const invert = shouldInvertForPositive();
+          const contrast = state.contrast;
+          const t = ((now - animStart) / 1000) * state.speed;
+          const motion = reduceMotion ? 'none' : state.motion;
+          const revealProg = motion === 'reveal' ? clamp01((now - animStart) / 1500) : 1;
+
+          if (!state.colored) ctx.fillStyle = state.color;
+
+          for (let y = 0; y < rows; y++) {
+            for (let x = 0; x < cols; x++) {
+              const i = y * cols + x;
+              if (!gridAlpha[i]) continue;
+              if (motion === 'reveal' && hash2(x, y, 11) > revealProg) continue;
+
+              let l = clamp01((gridLum[i] - 0.5) * contrast + 0.5);
+              if (motion === 'wave') {
+                l = clamp01(l + Math.sin(x * 0.18 + y * 0.14 - t * 2.6) * 0.08);
+              } else if (motion === 'sweep') {
+                const band = ((x / cols + y / rows) * 0.5 - ((t * 0.35) % 1.4) + 1.4) % 1.4;
+                if (band < 0.18) l = clamp01(l + (1 - band / 0.18) * 0.22);
+              }
+
+              const weight = invert ? 1 - l : l;
+              if (weight < 0.05) continue;
+
+              if (state.colored) {
+                const o = i * 4;
+                const cr = Math.round(clamp01((gridRgba[o] / 255 - 0.5) * contrast + 0.5) * 255);
+                const cg = Math.round(
+                  clamp01((gridRgba[o + 1] / 255 - 0.5) * contrast + 0.5) * 255,
+                );
+                const cb = Math.round(
+                  clamp01((gridRgba[o + 2] / 255 - 0.5) * contrast + 0.5) * 255,
+                );
+                ctx.fillStyle = 'rgb(' + cr + ',' + cg + ',' + cb + ')';
+              }
+
+              const r = weight * cw * 0.46;
+              ctx.beginPath();
+              ctx.arc((x + 0.5) * cw, (y + 0.5) * ch, r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          // 返回 true 表示当前已是最终静态帧，无需继续轮询 rAF
+          if (motion === 'none') return true;
+          if (motion === 'reveal' && revealProg >= 1) return true;
+          return false;
+        }
+
+        // ===== 渲染调度（静止零开销，动画约 30 帧/秒，后台暂停） =====
+        let rafId = 0;
+        let lastFrame = 0;
+        let animStart = performance.now();
+        let dirty = true;
+
+        function tick(now) {
+          rafId = 0;
+          if (document.hidden) return;
+          if (!dirty && now - lastFrame < 32) {
+            rafId = requestAnimationFrame(tick);
+            return;
+          }
+          dirty = false;
+          lastFrame = now;
+          const settled = renderGrid(now, animStart);
+          if (!settled) rafId = requestAnimationFrame(tick);
+        }
+
+        function scheduleDraw() {
+          dirty = true;
+          if (!rafId && !document.hidden) rafId = requestAnimationFrame(tick);
+        }
+
+        // ===== 启动与监听 =====
+        readCssVars();
+        resizeViewport();
+        // 图片读入前先涂纯底色，不显示加载动画
+        ctx.fillStyle = state.surface;
+        ctx.fillRect(0, 0, W, H);
+
+        let prevCell = state.cell;
+        let prevMotion = state.motion;
+        new MutationObserver(() => {
+          readCssVars();
+          if (state.cell !== prevCell) {
+            prevCell = state.cell;
+            resample();
+          }
+          if (state.motion !== prevMotion) {
+            prevMotion = state.motion;
+            animStart = performance.now();
+          }
+          scheduleDraw();
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+
+        window.addEventListener('resize', () => {
+          resizeViewport();
+          if (sourceDrawable) resample();
+          scheduleDraw();
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = 0;
+          } else {
+            scheduleDraw();
+          }
+        });
+
+        motionQuery.addEventListener('change', (e) => {
+          reduceMotion = e.matches;
+          scheduleDraw();
+        });
+
+        // 加载图片（含同源/本地双击/跨站回退）
+        function applyFallback(kind) {
+          const demo = buildDemoScene();
+          sourceDrawable = demo;
+          srcW = demo.width;
+          srcH = demo.height;
+          showFallbackTip(kind);
+          resample();
+          animStart = performance.now();
+          scheduleDraw();
+        }
+
+        const isFile = location.protocol === 'file:';
+        const img = new Image();
+        img.onload = () => {
+          sourceDrawable = img;
+          srcW = img.naturalWidth || img.width;
+          srcH = img.naturalHeight || img.height;
+          if (!resample()) {
+            applyFallback(isFile ? 'fileBlocked' : 'webBlocked');
+            return;
+          }
+          animStart = performance.now();
+          scheduleDraw();
+        };
+        img.onerror = () => {
+          applyFallback(isFile ? 'fileMissing' : 'webMissing');
+        };
+        img.src = CONFIG.photo;
+      })();
+    </script>
+  </body>
+</html>

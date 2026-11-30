@@ -37,10 +37,17 @@ export function defaultState(meta: EffectMeta): EffectState {
   return { values: defaultValues(meta), bg: { mode: 'dark' }, includeCode: false };
 }
 
-/** 应用预设：默认值 + 预设覆盖 */
-export function applyPreset(meta: EffectMeta, presetId: string): Values {
+/** 应用预设：默认值 + 预设覆盖；传入当前值且预设未指定 image 参数时保留当前图片 */
+export function applyPreset(meta: EffectMeta, presetId: string, current?: Values): Values {
   const preset = meta.presets.find((p) => p.id === presetId);
   const values = defaultValues(meta);
+  if (current) {
+    for (const p of meta.params) {
+      if (p.type === 'image' && current[p.key] !== undefined) {
+        values[p.key] = current[p.key];
+      }
+    }
+  }
   if (preset) {
     for (const [k, v] of Object.entries(preset.values)) values[k] = cloneValue(v);
   }

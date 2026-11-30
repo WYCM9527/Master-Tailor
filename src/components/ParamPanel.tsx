@@ -44,7 +44,7 @@ export function ParamPanel({ meta, values, onChange, bg, onBgChange, onFullscree
   const setValue = (key: string, v: ParamValue) => onChange({ ...values, [key]: v });
 
   const isPresetActive = (presetId: string) => {
-    const presetValues = applyPreset(meta, presetId);
+    const presetValues = applyPreset(meta, presetId, values);
     // JSON 比较：images 参数的值是对象数组，引用比较永远不等
     return meta.params.every(
       (p) => JSON.stringify(values[p.key] ?? p.default) === JSON.stringify(presetValues[p.key]),
@@ -86,7 +86,7 @@ export function ParamPanel({ meta, values, onChange, bg, onBgChange, onFullscree
                 type="button"
                 key={preset.id}
                 className={`tag${isPresetActive(preset.id) ? ' active' : ''}`}
-                onClick={() => onChange(applyPreset(meta, preset.id))}
+                onClick={() => onChange(applyPreset(meta, preset.id, values))}
               >
                 {preset.name}
               </button>

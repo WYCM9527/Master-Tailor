@@ -1,25 +1,148 @@
 {
   "slug": "ascii-art-image",
   "name": "字符画图",
-  "category": "background",
-  "sub": "hover",
-  "tags": ["字符画", "ASCII", "复古", "终端"],
-  "summary": "把图片翻译成一格格明暗不同的字符拼成的画，进场时字符随机逐个亮起，鼠标靠近处字符变细变密像放大镜",
+  "category": "ascii",
+  "sub": "glyph",
+  "tags": ["字符画", "ASCII", "终端", "复古", "放大镜"],
+  "summary": "把图片翻译成一格格明暗不同的字符，可以垫在模糊的原图上，鼠标靠近处字符变细变密像放大镜",
   "params": [
-    { "key": "photo", "label": "图片", "type": "image", "target": "config", "default": "/samples/sample-1.webp" },
-    { "key": "cell", "label": "字符格大小", "type": "range", "target": "config", "min": 5, "max": 18, "step": 1, "default": 9, "unit": "px" },
-    { "key": "charset", "label": "字符表（暗→亮）", "type": "text", "target": "config", "default": " .:-=+*#%@", "maxLength": 20 },
-    { "key": "colored", "label": "按画面着色", "type": "toggle", "target": "config", "default": false },
-    { "key": "color", "label": "单色字符颜色", "type": "color", "target": "config", "default": "#7cf49a" },
-    { "key": "invert", "label": "反转明暗", "type": "toggle", "target": "config", "default": false },
-    { "key": "reveal", "label": "进场随机亮起", "type": "toggle", "target": "config", "default": true },
-    { "key": "magnify", "label": "鼠标放大镜", "type": "toggle", "target": "config", "default": true }
+    {
+      "key": "photo",
+      "label": "图片",
+      "type": "image",
+      "target": "config",
+      "default": "/samples/sample-1.webp"
+    },
+    {
+      "key": "cell",
+      "label": "字符大小",
+      "type": "range",
+      "target": "css",
+      "min": 6,
+      "max": 22,
+      "step": 1,
+      "default": 10,
+      "unit": "px"
+    },
+    {
+      "key": "charset",
+      "label": "字符表（稀→密）",
+      "type": "text",
+      "target": "config",
+      "default": " .:-=+*#%@",
+      "maxLength": 24,
+      "help": "从左到右由稀到密；开头留一个空格，最淡的地方才会留空"
+    },
+    {
+      "key": "colored",
+      "label": "按原图上色",
+      "type": "toggle",
+      "target": "css",
+      "default": false
+    },
+    {
+      "key": "color",
+      "label": "单色颜色",
+      "type": "color",
+      "target": "css",
+      "default": "#7cf49a",
+      "help": "关掉「按原图上色」后生效"
+    },
+    {
+      "key": "backdrop",
+      "label": "垫底画面",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "solid", "label": "纯底色" },
+        { "value": "blur", "label": "模糊原图" },
+        { "value": "clear", "label": "清晰原图" }
+      ],
+      "default": "solid"
+    },
+    {
+      "key": "surface",
+      "label": "底色",
+      "type": "color",
+      "target": "css",
+      "default": "#080d0b",
+      "help": "「垫底画面」选「纯底色」时生效"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "type": "range",
+      "target": "css",
+      "min": 0.5,
+      "max": 2,
+      "step": 0.05,
+      "default": 1.15,
+      "unit": "",
+      "displayUnit": "×",
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "type": "select",
+      "target": "css",
+      "options": [
+        { "value": "none", "label": "静止" },
+        { "value": "reveal", "label": "进场逐格亮起" },
+        { "value": "sweep", "label": "扫光" },
+        { "value": "wave", "label": "波浪" }
+      ],
+      "default": "wave",
+      "help": "系统开了「减少动态效果」时保持静止"
+    },
+    {
+      "key": "magnify",
+      "label": "鼠标放大镜",
+      "type": "toggle",
+      "target": "css",
+      "default": true
+    }
   ],
   "presets": [
     { "id": "default", "name": "终端绿", "values": {} },
-    { "id": "color", "name": "彩色字符", "values": { "colored": true, "cell": 7, "charset": " .,:;ox%#@" } },
-    { "id": "amber", "name": "琥珀粗格", "values": { "color": "#fbbf24", "cell": 14, "photo": "/samples/sample-4.webp" } }
+    {
+      "id": "color",
+      "name": "彩色字符",
+      "values": {
+        "colored": true,
+        "backdrop": "blur",
+        "cell": 9,
+        "charset": " .,:;ox%#@",
+        "contrast": 1.2
+      }
+    },
+    {
+      "id": "amber",
+      "name": "琥珀粗格",
+      "values": {
+        "color": "#fbbf24",
+        "surface": "#120c05",
+        "cell": 14,
+        "contrast": 1.25
+      }
+    },
+    {
+      "id": "matrix",
+      "name": "数字矩阵",
+      "values": {
+        "charset": " 10",
+        "color": "#00ff66",
+        "surface": "#040a06",
+        "cell": 10,
+        "contrast": 1.35,
+        "motion": "sweep"
+      }
+    }
   ],
   "thumb": { "mode": "live" },
-  "source": { "kind": "visual-inspiration", "name": "Aceternity UI 的 ASCII Art 一类字符画", "url": "https://ui.aceternity.com", "license": "未使用其代码" }
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Characters 风格一类效果",
+    "license": "未使用其代码"
+  }
 }

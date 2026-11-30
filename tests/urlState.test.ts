@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeState, defaultState, encodeState } from '../src/engine/urlState';
+import { applyPreset, decodeState, defaultState, encodeState } from '../src/engine/urlState';
 import { fixtureMeta } from './fixtures';
 
 describe('urlState', () => {
@@ -80,5 +80,36 @@ describe('urlState', () => {
       new URLSearchParams({ slides: '0:,1:,2:,3:,4:,5:,6:,7:' }),
     );
     expect((many.values.slides as { src: string }[]).length).toBe(6); // max = 6
+  });
+
+  it('applyPreset：预设未指定图片时保留当前 image 参数，指定了则切换，images 列表仍恢复默认', () => {
+    const current = defaultState(fixtureMeta).values;
+    current.photo = 'blob:user-uploaded-image';
+    current.speed = 2.8;
+    current.slides = [
+      { src: '/samples/sample-5.webp', caption: '改过的轮播' },
+      { src: '/samples/sample-6.webp', caption: '' },
+    ];
+
+    const applied = applyPreset(fixtureMeta, 'alt', current);
+    expect(applied.photo).toBe('blob:user-uploaded-image'); // 保留当前单张图片
+    expect(applied.color).toBe('#00e5ff'); // 套上预设值
+    expect(applied.speed).toBe(2); // 套上预设值
+    expect(applied.slides).toEqual(fixtureMeta.params[0].default); // 轮播列表不保留
+
+    // 不传 current 时按默认值还原
+    expect(applyPreset(fixtureMeta, 'alt').photo).toBe('/samples/sample-1.webp');
+
+    // 预设自身指定了 photo 时照旧换图
+    const metaWithPresetPhoto = {
+      ...fixtureMeta,
+      presets: [
+        ...fixtureMeta.presets,
+        { id: 'with-photo', name: '换图预设', values: { photo: '/samples/sample-4.webp' } },
+      ],
+    };
+    expect(applyPreset(metaWithPresetPhoto, 'with-photo', current).photo).toBe(
+      '/samples/sample-4.webp',
+    );
   });
 });

@@ -44,6 +44,13 @@ const PROGRESS_SUBS: SubDef[] = [
   { id: 'button', name: '按钮与步骤', desc: '按钮本身变成进度，或按步骤推进的流程进度' },
 ];
 
+/** 「ASCII效果」的二级分类：按图片重绘方式 */
+const ASCII_SUBS: SubDef[] = [
+  { id: 'glyph', name: '字符画', desc: '用字符、符号或细线拼出图片：字母数字、几何符号、粗细线条、盲文点、形状拼色' },
+  { id: 'print', name: '网点与印刷', desc: '用网点、墨线或颗粒表现明暗：彩色圆点、报纸网点、四色套印、墨点、排线、复古颗粒' },
+  { id: 'block', name: '像素与积木', desc: '把图片拆成小块重新拼起来：像素、瓷砖、蜂巢、积木、立体方块、灯珠、镜片' },
+];
+
 /** 一级分类（subs 即该分类下的二级分类表，侧边栏只显示有效果的子项） */
 export const CATEGORIES: { id: CategoryId; name: string; subs: SubDef[] }[] = [
   { id: 'background', name: '背景效果', subs: BACKGROUND_SUBS },
@@ -55,6 +62,7 @@ export const CATEGORIES: { id: CategoryId; name: string; subs: SubDef[] }[] = [
   { id: 'loading', name: '加载', subs: LOADING_SUBS },
   { id: 'progress', name: '进度条', subs: PROGRESS_SUBS },
   { id: 'canvas', name: '鼠标样式', subs: TRIGGER_SUBS },
+  { id: 'ascii', name: 'ASCII效果', subs: ASCII_SUBS },
 ];
 
 export function categoryName(id: CategoryId): string {

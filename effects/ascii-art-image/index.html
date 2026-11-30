@@ -1,82 +1,631 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>字符画图</title>
-<style>
-  :root {
-    /* ===== 可调参数（由裁缝大师写入当前值，也可手动修改） ===== */
-    --mt-bg: #0a0a0f;        /* 页面底色 */
-  }
-  html, body { margin: 0; height: 100%; }
-  body { background: var(--mt-bg); overflow: hidden; display: grid; place-items: center; }
-  canvas { display: block; max-width: 94vw; max-height: 90vh; cursor: crosshair; touch-action: none; }
-</style>
-</head>
-<body>
-<canvas id="mtCanvas" role="img" aria-label="用字符拼成的图片"></canvas>
-<script>
-  const CONFIG = {
-    photo: "/samples/sample-1.webp",  // 图片
-    cell: 9,                 // 字符格大小（px，越小越细）
-    charset: " .:-=+*#%@",   // 字符表：从暗到亮
-    colored: false,          // 用画面颜色着色（关闭则单色）
-    color: "#7cf49a",        // 单色模式下的字符颜色
-    invert: false,           // 反转明暗（浅色底用）
-    reveal: true,            // 进场时字符随机逐个出现
-    magnify: true,           // 鼠标附近格子更细（放大镜）
-  };
-
-  const canvas = document.getElementById('mtCanvas'), ctx = canvas.getContext('2d');
-  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const dpr = Math.min(2, devicePixelRatio || 1), W = 720, H = 480;
-  canvas.width = W * dpr; canvas.height = H * dpr; canvas.style.width = W + 'px'; canvas.style.height = H + 'px'; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const cols = Math.floor(W / CONFIG.cell), rows = Math.floor(H / (CONFIG.cell * 1.15));
-  let lum = null, rgb = null, order = null, t0 = 0;
-  const img = new Image(); img.src = CONFIG.photo;
-  img.onload = () => {
-    // 缩到一格一像素取亮度与颜色
-    const small = document.createElement('canvas'); small.width = cols; small.height = rows; const sc = small.getContext('2d');
-    const s = Math.max(cols / img.width, rows / img.height), dw = img.width * s, dh = img.height * s;
-    sc.drawImage(img, (cols - dw) / 2, (rows - dh) / 2, dw, dh);
-    const d = sc.getImageData(0, 0, cols, rows).data;
-    lum = new Float32Array(cols * rows); rgb = new Array(cols * rows);
-    for (let i = 0; i < cols * rows; i++) { const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2]; let l = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; if (CONFIG.invert) l = 1 - l; lum[i] = l; rgb[i] = `rgb(${r},${g},${b})`; }
-    // 进场顺序：随机打乱的索引，按时间逐个亮起
-    order = new Float32Array(cols * rows); for (let i = 0; i < order.length; i++) order[i] = Math.random();
-    t0 = performance.now();
-  };
-  const mouse = { x: -1e4, y: -1e4 };
-  canvas.addEventListener('pointermove', (e) => { const r = canvas.getBoundingClientRect(); mouse.x = (e.clientX - r.left) * (W / r.width); mouse.y = (e.clientY - r.top) * (H / r.height); });
-  canvas.addEventListener('pointerleave', () => { mouse.x = mouse.y = -1e4; });
-
-  const chars = [...CONFIG.charset];
-  function frame(now) {
-    requestAnimationFrame(frame);
-    if (document.hidden || !lum) return;
-    ctx.clearRect(0, 0, W, H);
-    const cw = CONFIG.cell, ch = CONFIG.cell * 1.15, progress = (CONFIG.reveal && !reduceMotion) ? Math.min(1, (now - t0) / 1800) : 1;
-    ctx.font = `${cw * 1.3}px ui-monospace, Menlo, Consolas, monospace`; ctx.textBaseline = 'top';
-    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-      const i = y * cols + x;
-      if (order[i] > progress) continue;
-      const px = x * cw, py = y * ch;
-      ctx.fillStyle = CONFIG.colored ? rgb[i] : CONFIG.color;
-      // 放大镜：鼠标 90px 内把一格拆成 2×2 更细的格，用原图采样不到就用同亮度字符加密度模拟
-      if (CONFIG.magnify && Math.hypot(px - mouse.x, py - mouse.y) < 90) {
-        ctx.font = `${cw * 0.7}px ui-monospace, Menlo, Consolas, monospace`;
-        const c = chars[Math.min(chars.length - 1, Math.floor(lum[i] * chars.length))];
-        ctx.fillText(c, px, py); ctx.fillText(c, px + cw / 2, py); ctx.fillText(c, px, py + ch / 2); ctx.fillText(c, px + cw / 2, py + ch / 2);
-        ctx.font = `${cw * 1.3}px ui-monospace, Menlo, Consolas, monospace`;
-      } else {
-        ctx.fillText(chars[Math.min(chars.length - 1, Math.floor(lum[i] * chars.length))], px, py);
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>字符画图</title>
+    <style>
+      :root {
+        /* ===== 可调参数（由裁缝大师写入当前值，也可手动修改） ===== */
+        --mt-bg: #0a0a0f; /* 舞台页面底色 */
+        --mt-cell: 10px; /* 字符大小 */
+        --mt-colored: 0; /* 按原图上色：1 开启 / 0 关闭 */
+        --mt-color: #7cf49a; /* 单色颜色 */
+        --mt-backdrop: solid; /* 垫底画面：solid 纯底色 / blur 模糊原图 / clear 清晰原图 */
+        --mt-surface: #080d0b; /* 底色 */
+        --mt-contrast: 1.15; /* 对比度 */
+        --mt-motion: wave; /* 动效：none 静止 / reveal 进场逐格亮起 / sweep 扫光 / wave 波浪 */
+        --mt-magnify: 1; /* 鼠标放大镜：1 开启 / 0 关闭 */
       }
-    }
-  }
-  requestAnimationFrame(frame);
-  // 点击重放进场
-  canvas.addEventListener('click', () => { t0 = performance.now(); });
-</script>
-</body>
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-bg);
+      }
+
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        touch-action: none;
+      }
+
+      .mt-tip {
+        position: fixed;
+        left: 14px;
+        bottom: 12px;
+        z-index: 2;
+        max-width: calc(100vw - 28px);
+        padding: 4px 10px;
+        border-radius: 4px;
+        background: rgba(10, 10, 15, 0.74);
+        color: rgba(255, 255, 255, 0.88);
+        font:
+          12px/1.5 -apple-system,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        pointer-events: none;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        canvas {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="mtCanvas" role="img" aria-label="用字符拼成的图片"></canvas>
+    <div id="mtTip" class="mt-tip" hidden></div>
+    <script>
+      // 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。
+      const CONFIG = {
+        photo: '/samples/sample-1.webp', // 图片
+        charset: ' .:-=+*#%@', // 字符表（稀→密；留空自动回退默认表）
+      };
+
+      (function () {
+        const DEFAULT_CHARSET = ' .:-=+*#%@';
+        const rawChars = [...String(CONFIG.charset || '')];
+        const chars = rawChars.length > 0 ? rawChars : [...DEFAULT_CHARSET];
+        const FONT_STACK = "'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace";
+
+        const canvas = document.getElementById('mtCanvas');
+        const ctx = canvas.getContext('2d');
+        const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+        let reduceMotion = motionQuery.matches;
+
+        const mouse = { x: -1e5, y: -1e5 };
+        let pointerMoved = false;
+        let thumbScale = 1;
+
+        function setPointer(x, y) {
+          mouse.x = x;
+          mouse.y = y;
+          pointerMoved = true;
+          scheduleDraw();
+        }
+
+        /* @mt:thumb-start */
+        if (window.__MT_ENV && window.__MT_ENV.thumb) {
+          thumbScale = 1.65;
+          window.__mtOnPointer = (x, y) => {
+            setPointer(x, y);
+          };
+        }
+        /* @mt:thumb-end */
+
+        // ===== 读不到图片时的内置示意图与提示（不需要提示小字可整段删掉 showFallbackTip） =====
+        const tipEl = document.getElementById('mtTip');
+        const FALLBACK_TEXT = {
+          fileMissing:
+            '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。',
+          fileBlocked:
+            '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。',
+          webMissing: '没找到图片，现在显示的是示意图。请检查代码里的图片路径。',
+          webBlocked:
+            '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
+        };
+        function showFallbackTip(kind) {
+          if (!tipEl) return;
+          tipEl.textContent = FALLBACK_TEXT[kind] || '';
+          tipEl.hidden = !tipEl.textContent;
+        }
+        function buildDemoScene() {
+          const c = document.createElement('canvas');
+          const w = 640;
+          const h = 480;
+          c.width = w;
+          c.height = h;
+          const g = c.getContext('2d');
+          const sky = g.createLinearGradient(0, 0, 0, h * 0.68);
+          sky.addColorStop(0, '#0d1b3e');
+          sky.addColorStop(0.52, '#2d4678');
+          sky.addColorStop(1, '#f0a36a');
+          g.fillStyle = sky;
+          g.fillRect(0, 0, w, h);
+          const glow = g.createRadialGradient(w * 0.7, h * 0.25, 12, w * 0.7, h * 0.25, 120);
+          glow.addColorStop(0, 'rgba(255, 248, 220, 1)');
+          glow.addColorStop(0.35, 'rgba(255, 224, 168, 0.55)');
+          glow.addColorStop(1, 'rgba(255, 200, 140, 0)');
+          g.fillStyle = glow;
+          g.fillRect(0, 0, w, h);
+          g.fillStyle = '#fff9e2';
+          g.beginPath();
+          g.arc(w * 0.7, h * 0.25, 34, 0, Math.PI * 2);
+          g.fill();
+          const ridges = [
+            {
+              fill: '#3c4d7a',
+              pts: [
+                [0, 0.56],
+                [0.18, 0.42],
+                [0.36, 0.52],
+                [0.58, 0.34],
+                [0.82, 0.49],
+                [1, 0.41],
+              ],
+            },
+            {
+              fill: '#233054',
+              pts: [
+                [0, 0.64],
+                [0.24, 0.48],
+                [0.46, 0.6],
+                [0.72, 0.46],
+                [0.9, 0.57],
+                [1, 0.53],
+              ],
+            },
+            {
+              fill: '#12192e',
+              pts: [
+                [0, 0.7],
+                [0.15, 0.6],
+                [0.35, 0.68],
+                [0.54, 0.58],
+                [0.78, 0.67],
+                [1, 0.61],
+              ],
+            },
+          ];
+          for (const layer of ridges) {
+            g.fillStyle = layer.fill;
+            g.beginPath();
+            g.moveTo(0, h * 0.72);
+            for (const p of layer.pts) g.lineTo(p[0] * w, p[1] * h);
+            g.lineTo(w, h * 0.72);
+            g.closePath();
+            g.fill();
+          }
+          const lake = g.createLinearGradient(0, h * 0.68, 0, h);
+          lake.addColorStop(0, '#364b74');
+          lake.addColorStop(0.5, '#1b2847');
+          lake.addColorStop(1, '#0b1020');
+          g.fillStyle = lake;
+          g.fillRect(0, h * 0.68, w, h * 0.32);
+          g.fillStyle = 'rgba(255, 232, 182, 0.72)';
+          for (let i = 0; i < 14; i++) {
+            const y = h * (0.7 + i * 0.02);
+            const rw = Math.max(10, 68 - i * 3.8 + (i % 3) * 9);
+            g.fillRect(w * 0.7 - rw / 2, y, rw, 2.5);
+          }
+          g.fillStyle = '#090d18';
+          g.beginPath();
+          g.moveTo(0, h);
+          g.lineTo(0, h * 0.75);
+          g.lineTo(w * 0.28, h * 0.84);
+          g.lineTo(w * 0.36, h);
+          g.closePath();
+          g.fill();
+          for (const tx of [0.09, 0.17, 0.23]) {
+            const baseY = h * 0.83;
+            const th = tx === 0.17 ? 96 : 68;
+            g.beginPath();
+            g.moveTo(w * tx, baseY - th);
+            g.lineTo(w * tx - th * 0.28, baseY);
+            g.lineTo(w * tx + th * 0.28, baseY);
+            g.closePath();
+            g.fill();
+          }
+          return c;
+        }
+
+        // ===== 工具函数 =====
+        function clamp01(v) {
+          return v < 0 ? 0 : v > 1 ? 1 : v;
+        }
+        function parseHex(hex) {
+          const s = (hex || '#000000').trim().replace('#', '');
+          const n = parseInt(s.length === 3 ? s[0] + s[0] + s[1] + s[1] + s[2] + s[2] : s, 16);
+          if (Number.isNaN(n)) return [0, 0, 0];
+          return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        }
+        function relLum(rgb) {
+          return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+        }
+        function hash2(x, y, seed) {
+          let h = (x | 0) * 374761393 + (y | 0) * 668265263 + (seed | 0) * 1442695041;
+          h = (h ^ (h >>> 13)) * 1274126177;
+          return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        }
+
+        // ===== 参数状态（CSS 变量即时热更新） =====
+        const state = {
+          cell: 10,
+          colored: false,
+          color: '#7cf49a',
+          colorRgb: [124, 244, 154],
+          backdrop: 'solid',
+          surface: '#080d0b',
+          surfaceRgb: [8, 13, 11],
+          contrast: 1.15,
+          motion: 'wave',
+          magnify: true,
+        };
+
+        function readCssVars() {
+          const cs = getComputedStyle(document.documentElement);
+          const num = (k, fb) => {
+            const v = parseFloat(cs.getPropertyValue(k));
+            return Number.isFinite(v) ? v : fb;
+          };
+          const str = (k, fb) => cs.getPropertyValue(k).trim() || fb;
+          state.cell = Math.max(5, num('--mt-cell', 10));
+          state.colored = str('--mt-colored', '0') !== '0';
+          state.color = str('--mt-color', '#7cf49a');
+          state.colorRgb = parseHex(state.color);
+          state.backdrop = str('--mt-backdrop', 'solid');
+          state.surface = str('--mt-surface', '#080d0b');
+          state.surfaceRgb = parseHex(state.surface);
+          state.contrast = num('--mt-contrast', 1.15);
+          state.motion = str('--mt-motion', 'wave');
+          state.magnify = str('--mt-magnify', '1') !== '0';
+          canvas.style.cursor = state.magnify ? 'crosshair' : 'default';
+        }
+
+        // ===== 视口与网格采样缓存（主网格 + 2×2 放大镜细网格） =====
+        let W = 0;
+        let H = 0;
+        let dpr = 1;
+        let sourceDrawable = null;
+        let srcW = 0;
+        let srcH = 0;
+        let cols = 0;
+        let rows = 0;
+        let cw = 10;
+        let ch = 11.8;
+        let gridRgba = null;
+        let gridLum = null;
+        let gridAlpha = null;
+        let subRgba = null;
+        let subLum = null;
+        let subAlpha = null;
+        let blurCanvas = null;
+
+        const offCanvas = document.createElement('canvas');
+        const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+        function resizeViewport() {
+          W = Math.max(1, window.innerWidth);
+          H = Math.max(1, window.innerHeight);
+          dpr = Math.min(2, window.devicePixelRatio || 1);
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function drawCover(targetCtx, tw, th) {
+          const s = Math.max(tw / srcW, th / srcH);
+          const dw = srcW * s;
+          const dh = srcH * s;
+          targetCtx.clearRect(0, 0, tw, th);
+          targetCtx.drawImage(sourceDrawable, (tw - dw) / 2, (th - dh) / 2, dw, dh);
+        }
+
+        function resample() {
+          if (!sourceDrawable || W < 1 || H < 1) return false;
+          const effCell = state.cell * thumbScale;
+          cw = effCell;
+          ch = effCell * 1.18;
+          cols = Math.max(1, Math.ceil(W / cw));
+          rows = Math.max(1, Math.ceil(H / ch));
+
+          // 采一份 2×2 细分网格：放大镜下显示真实子像素细节，主格由 4 个子格平均得到
+          const sCols = cols * 2;
+          const sRows = rows * 2;
+          offCanvas.width = sCols;
+          offCanvas.height = sRows;
+          drawCover(offCtx, sCols, sRows);
+
+          let subData;
+          try {
+            subData = offCtx.getImageData(0, 0, sCols, sRows).data;
+          } catch {
+            return false;
+          }
+
+          const subTotal = sCols * sRows;
+          subRgba = new Uint8ClampedArray(subData);
+          subLum = new Float32Array(subTotal);
+          subAlpha = new Uint8Array(subTotal);
+          for (let i = 0; i < subTotal; i++) {
+            const o = i * 4;
+            subAlpha[i] = subData[o + 3] >= 64 ? 1 : 0;
+            subLum[i] =
+              (0.2126 * subData[o] + 0.7152 * subData[o + 1] + 0.0722 * subData[o + 2]) / 255;
+          }
+
+          const total = cols * rows;
+          gridRgba = new Uint8ClampedArray(total * 4);
+          gridLum = new Float32Array(total);
+          gridAlpha = new Uint8Array(total);
+          for (let y = 0; y < rows; y++) {
+            for (let x = 0; x < cols; x++) {
+              const i = y * cols + x;
+              const i00 = y * 2 * sCols + x * 2;
+              const i10 = i00 + 1;
+              const i01 = i00 + sCols;
+              const i11 = i01 + 1;
+              const aSum = subAlpha[i00] + subAlpha[i10] + subAlpha[i01] + subAlpha[i11];
+              gridAlpha[i] = aSum >= 2 ? 1 : 0;
+              gridLum[i] = (subLum[i00] + subLum[i10] + subLum[i01] + subLum[i11]) * 0.25;
+              const o = i * 4;
+              for (let k = 0; k < 3; k++) {
+                gridRgba[o + k] =
+                  (subData[i00 * 4 + k] +
+                    subData[i10 * 4 + k] +
+                    subData[i01 * 4 + k] +
+                    subData[i11 * 4 + k]) >>
+                  2;
+              }
+              gridRgba[o + 3] = 255;
+            }
+          }
+
+          if (!blurCanvas) blurCanvas = document.createElement('canvas');
+          const bw = Math.max(16, Math.min(64, Math.round(W / 24)));
+          const bh = Math.max(12, Math.round((bw * H) / W));
+          blurCanvas.width = bw;
+          blurCanvas.height = bh;
+          drawCover(blurCanvas.getContext('2d'), bw, bh);
+          return true;
+        }
+
+        // ===== 垫底与正片规则 =====
+        function drawBackdrop() {
+          ctx.fillStyle = state.surface;
+          ctx.fillRect(0, 0, W, H);
+          if (!sourceDrawable) return;
+          if (state.backdrop === 'blur' && blurCanvas) {
+            ctx.save();
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(blurCanvas, 0, 0, W, H);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+            ctx.fillRect(0, 0, W, H);
+            ctx.restore();
+          } else if (state.backdrop === 'clear') {
+            ctx.save();
+            drawCover(ctx, W, H);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.fillRect(0, 0, W, H);
+            ctx.restore();
+          }
+        }
+
+        function shouldInvertForPositive() {
+          if (state.backdrop !== 'solid') {
+            return !state.colored && relLum(state.colorRgb) < 0.22;
+          }
+          const bgL = relLum(state.surfaceRgb);
+          if (!state.colored) return relLum(state.colorRgb) < bgL;
+          return bgL > 0.55;
+        }
+
+        function pickChar(weight) {
+          const n = chars.length;
+          const idx = Math.min(n - 1, Math.max(0, Math.floor(weight * n)));
+          return chars[idx];
+        }
+
+        function colorStyle(rgbaBuf, offset, contrast, boost) {
+          const cr = Math.round(
+            clamp01((rgbaBuf[offset] / 255 - 0.5) * contrast + 0.5 + boost) * 255,
+          );
+          const cg = Math.round(
+            clamp01((rgbaBuf[offset + 1] / 255 - 0.5) * contrast + 0.5 + boost) * 255,
+          );
+          const cb = Math.round(
+            clamp01((rgbaBuf[offset + 2] / 255 - 0.5) * contrast + 0.5 + boost) * 255,
+          );
+          return 'rgb(' + cr + ',' + cg + ',' + cb + ')';
+        }
+
+        // ===== 重绘字符画 =====
+        function renderGrid(now, animStart) {
+          drawBackdrop();
+          if (!gridLum) return true;
+
+          const invert = shouldInvertForPositive();
+          const contrast = state.contrast;
+          const motion = reduceMotion ? 'none' : state.motion;
+          const t = (now - animStart) / 1000;
+          const revealProg = motion === 'reveal' ? clamp01((now - animStart) / 1600) : 1;
+
+          const magOn = state.magnify && mouse.x > -9000;
+          const magRadius = Math.max(85, Math.min(135, Math.min(W, H) * 0.17));
+          const magR2 = magRadius * magRadius;
+
+          const mainFont = Math.round(cw * 1.26) + 'px ' + FONT_STACK;
+          const subFont = Math.max(6, Math.round(cw * 0.66)) + 'px ' + FONT_STACK;
+          let currentFont = mainFont;
+          ctx.font = mainFont;
+          ctx.textBaseline = 'top';
+          if (!state.colored) ctx.fillStyle = state.color;
+
+          const sCols = cols * 2;
+
+          for (let y = 0; y < rows; y++) {
+            const py = y * ch;
+            const cy = py + ch * 0.5;
+            const dy = cy - mouse.y;
+            const dy2 = dy * dy;
+
+            for (let x = 0; x < cols; x++) {
+              const i = y * cols + x;
+              if (!gridAlpha[i]) continue;
+
+              const appearAt = hash2(x, y, 7) * 0.86;
+              if (motion === 'reveal' && revealProg < appearAt) continue;
+
+              let boost = 0;
+              if (motion === 'wave') {
+                boost = Math.sin(x * 0.19 + y * 0.14 - t * 2.4) * 0.075;
+              } else if (motion === 'sweep') {
+                const diag = (x / cols + y / rows) * 0.5;
+                const head = (t * 0.34) % 1.45;
+                const d = head - diag;
+                if (d >= 0 && d < 0.2) boost = (1 - d / 0.2) * 0.22;
+              } else if (motion === 'reveal' && revealProg < 1) {
+                const age = revealProg - appearAt;
+                if (age < 0.14) boost = (1 - age / 0.14) * 0.2;
+              }
+
+              const px = x * cw;
+              const dx = px + cw * 0.5 - mouse.x;
+              const inMag = magOn && dx * dx + dy2 < magR2;
+
+              if (inMag) {
+                if (currentFont !== subFont) {
+                  ctx.font = subFont;
+                  currentFont = subFont;
+                }
+                const hw = cw * 0.5;
+                const hh = ch * 0.5;
+                for (let sy = 0; sy < 2; sy++) {
+                  for (let sx = 0; sx < 2; sx++) {
+                    const si = (y * 2 + sy) * sCols + (x * 2 + sx);
+                    if (!subAlpha[si]) continue;
+                    const sl = clamp01((subLum[si] - 0.5) * contrast + 0.5 + boost);
+                    const sw = invert ? 1 - sl : sl;
+                    const ch0 = pickChar(sw);
+                    if (ch0 === ' ') continue;
+                    if (state.colored) {
+                      ctx.fillStyle = colorStyle(subRgba, si * 4, contrast, boost * 0.5);
+                    }
+                    ctx.fillText(ch0, px + sx * hw, py + sy * hh);
+                  }
+                }
+              } else {
+                if (currentFont !== mainFont) {
+                  ctx.font = mainFont;
+                  currentFont = mainFont;
+                }
+                const l = clamp01((gridLum[i] - 0.5) * contrast + 0.5 + boost);
+                const w = invert ? 1 - l : l;
+                const c = pickChar(w);
+                if (c === ' ') continue;
+                if (state.colored) {
+                  ctx.fillStyle = colorStyle(gridRgba, i * 4, contrast, boost * 0.5);
+                }
+                ctx.fillText(c, px, py);
+              }
+            }
+          }
+
+          if (motion === 'none') return true;
+          if (motion === 'reveal' && revealProg >= 1) return true;
+          return false;
+        }
+
+        // ===== 渲染调度 =====
+        let rafId = 0;
+        let lastFrame = 0;
+        let animStart = performance.now();
+        let dirty = true;
+
+        function tick(now) {
+          rafId = 0;
+          if (document.hidden) return;
+          if (!dirty && !pointerMoved && now - lastFrame < 32) {
+            rafId = requestAnimationFrame(tick);
+            return;
+          }
+          dirty = false;
+          pointerMoved = false;
+          lastFrame = now;
+          const settled = renderGrid(now, animStart);
+          if (!settled) rafId = requestAnimationFrame(tick);
+        }
+
+        function scheduleDraw() {
+          dirty = true;
+          if (!rafId && !document.hidden) rafId = requestAnimationFrame(tick);
+        }
+
+        // ===== 事件与监听 =====
+        canvas.addEventListener('pointermove', (e) => {
+          const r = canvas.getBoundingClientRect();
+          setPointer(((e.clientX - r.left) * W) / r.width, ((e.clientY - r.top) * H) / r.height);
+        });
+        canvas.addEventListener('pointerleave', () => {
+          setPointer(-1e5, -1e5);
+        });
+
+        readCssVars();
+        resizeViewport();
+        ctx.fillStyle = state.surface;
+        ctx.fillRect(0, 0, W, H);
+
+        let prevCell = state.cell;
+        let prevMotion = state.motion;
+        new MutationObserver(() => {
+          readCssVars();
+          if (state.cell !== prevCell) {
+            prevCell = state.cell;
+            resample();
+          }
+          if (state.motion !== prevMotion) {
+            prevMotion = state.motion;
+            animStart = performance.now();
+          }
+          scheduleDraw();
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+
+        window.addEventListener('resize', () => {
+          resizeViewport();
+          if (sourceDrawable) resample();
+          scheduleDraw();
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = 0;
+          } else {
+            scheduleDraw();
+          }
+        });
+
+        motionQuery.addEventListener('change', (e) => {
+          reduceMotion = e.matches;
+          scheduleDraw();
+        });
+
+        function applyFallback(kind) {
+          const demo = buildDemoScene();
+          sourceDrawable = demo;
+          srcW = demo.width;
+          srcH = demo.height;
+          showFallbackTip(kind);
+          resample();
+          animStart = performance.now();
+          scheduleDraw();
+        }
+
+        const isFile = location.protocol === 'file:';
+        const img = new Image();
+        img.onload = () => {
+          sourceDrawable = img;
+          srcW = img.naturalWidth || img.width;
+          srcH = img.naturalHeight || img.height;
+          if (!resample()) {
+            applyFallback(isFile ? 'fileBlocked' : 'webBlocked');
+            return;
+          }
+          animStart = performance.now();
+          scheduleDraw();
+        };
+        img.onerror = () => {
+          applyFallback(isFile ? 'fileMissing' : 'webMissing');
+        };
+        img.src = CONFIG.photo;
+      })();
+    </script>
+  </body>
 </html>
