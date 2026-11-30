@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>积木颗粒画</title>
+    <style>
+      :root {
+        --mt-bg: #12151a; /* 画布底色 */
+        --mt-studSize: 14px; /* 颗粒大小 */
+        --mt-colorCount: 16; /* 颜色数量 */
+        --mt-studHighlight: 0.7; /* 凸点高光 */
+        --mt-gapWidth: 1.5px; /* 缝隙宽度 */
+        --mt-contrast: 1.15; /* 对比度 */
+        --mt-motion: scan; /* 动效 */
+        --mt-motionSpeed: 1; /* 动效速度 */
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-bg);
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <script>
+      /* 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。 */
+      const CONFIG = {
+        photo: '/samples/sample-8.webp', // 图片
+      };
+
+      const BASEPLATE = '#12151a';
+      let THUMB_SCALE = 1;
+      /* @mt:thumb-start */
+      if (window.__MT_ENV === 'thumb') {
+        THUMB_SCALE = 1.65;
+      }
+      /* @mt:thumb-end */
+
+      const canvas = document.getElementById('c');
+      const ctx = canvas.getContext('2d');
+      const sampleCanvas = document.createElement('canvas');
+      const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+      const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      let reducedMotion = reducedQuery.matches;
+
+      let W = 0;
+      let H = 0;
+      let dpr = 1;
+      let cols = 0;
+      let rows = 0;
+      let cellStep = 14;
+      let rawCells = null;
+      let brickRgb = null;
+      let brickKey = '';
+
+      let sourceImg = null;
+      let usingFallback = false;
+      let fallbackNotice = '';
+      let imageReady = false;
+      let rafId = 0;
+      let introStart = 0;
+      let introDone = false;
+
+      // 32 色工程塑料积木标准色板（含积木炭黑、深浅灰、象牙白与鲜明塑料色）
+      const BRICK_COLORS = [
+        [24, 30, 38],
+        [62, 68, 76],
+        [108, 114, 122],
+        [163, 168, 174],
+        [214, 218, 222],
+        [244, 244, 242],
+        [196, 40, 28],
+        [232, 80, 44],
+        [245, 134, 36],
+        [246, 198, 36],
+        [248, 228, 118],
+        [164, 198, 57],
+        [75, 151, 74],
+        [28, 102, 58],
+        [54, 154, 156],
+        [104, 195, 226],
+        [13, 105, 172],
+        [30, 58, 118],
+        [107, 50, 124],
+        [168, 86, 162],
+        [228, 108, 158],
+        [244, 178, 196],
+        [218, 186, 142],
+        [182, 134, 88],
+        [124, 76, 46],
+        [84, 48, 32],
+        [124, 134, 78],
+        [146, 56, 68],
+        [68, 118, 152],
+        [216, 158, 72],
+        [238, 214, 178],
+        [44, 74, 82],
+      ];
+
+      // 内部依赖：无
+      function hash2(x, y, seed = 0) {
+        let h = (seed | 0) ^ 0x2545f491;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        h = ((h ^ (h >>> 16)) + (x | 0)) | 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        h = ((h ^ (h >>> 16)) + (y | 0)) | 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+      }
+
+      // 内部依赖：无
+      function nearestColor(palette, r, g, b) {
+        let best = palette.length > 0 ? 0 : -1;
+        let bestD = Infinity;
+        for (let i = 0; i < palette.length; i++) {
+          const c = palette[i];
+          const dr = r - c[0];
+          const dg = g - c[1];
+          const db = b - c[2];
+          const d = dr * dr + dg * dg + db * db;
+          if (d < bestD) {
+            bestD = d;
+            best = i;
+          }
+        }
+        return best;
+      }
+
+      // 内部依赖：无
+      function quantizeMedianCut(rgba, w, h, n) {
+        const limit = n >= 1 ? Math.floor(n) : 1;
+        const total = w * h;
+        const keys = new Uint32Array(total);
+        let m = 0;
+        for (let i = 0, p = 0; i < total; i++, p += 4) {
+          if (rgba[p + 3] >= 128) keys[m++] = (rgba[p] << 16) | (rgba[p + 1] << 8) | rgba[p + 2];
+        }
+        if (m === 0) return [[0, 0, 0]];
+        const sorted = keys.subarray(0, m).sort();
+        const cr = new Uint8Array(m);
+        const cg = new Uint8Array(m);
+        const cb = new Uint8Array(m);
+        const cw = new Float64Array(m);
+        let d = 0;
+        for (let i = 0; i < m; ) {
+          const key = sorted[i];
+          let j = i + 1;
+          while (j < m && sorted[j] === key) j++;
+          cr[d] = key >>> 16;
+          cg[d] = (key >>> 8) & 255;
+          cb[d] = key & 255;
+          cw[d] = j - i;
+          d++;
+          i = j;
+        }
+        const byLuma = (a, b) =>
+          299 * (a[0] - b[0]) + 587 * (a[1] - b[1]) + 114 * (a[2] - b[2]) ||
+          a[0] - b[0] ||
+          a[1] - b[1] ||
+          a[2] - b[2];
+        if (d <= limit) {
+          const exact = [];
+          for (let i = 0; i < d; i++) exact.push([cr[i], cg[i], cb[i]]);
+          return exact.sort(byLuma);
+        }
+        const idx = new Uint32Array(d);
+        for (let i = 0; i < d; i++) idx[i] = i;
+        const tmp = new Uint32Array(d);
+        const makeBox = (s, e) => {
+          let wt = 0;
+          let sr = 0;
+          let sg = 0;
+          let sb = 0;
+          let sq = 0;
+          let r0 = 255;
+          let r1 = 0;
+          let g0 = 255;
+          let g1 = 0;
+          let b0 = 255;
+          let b1 = 0;
+          for (let i = s; i < e; i++) {
+            const c = idx[i];
+            const k = cw[c];
+            const r = cr[c];
+            const g = cg[c];
+            const b = cb[c];
+            wt += k;
+            sr += k * r;
+            sg += k * g;
+            sb += k * b;
+            sq += k * (r * r + g * g + b * b);
+            if (r < r0) r0 = r;
+            if (r > r1) r1 = r;
+            if (g < g0) g0 = g;
+            if (g > g1) g1 = g;
+            if (b < b0) b0 = b;
+            if (b > b1) b1 = b;
+          }
+          const spanR = r1 - r0;
+          const spanG = g1 - g0;
+          const spanB = b1 - b0;
+          return {
+            s,
+            e,
+            wt,
+            mean: [sr / wt, sg / wt, sb / wt],
+            axis: spanR >= spanG && spanR >= spanB ? 0 : spanG >= spanB ? 1 : 2,
+            sse: sq - (sr * sr + sg * sg + sb * sb) / wt,
+          };
+        };
+        const boxes = [makeBox(0, d)];
+        const cnt = new Uint32Array(256);
+        const wsum = new Float64Array(256);
+        while (boxes.length < limit) {
+          let bi = -1;
+          for (let i = 0; i < boxes.length; i++) {
+            const bx = boxes[i];
+            if (bx.e - bx.s > 1 && (bi < 0 || bx.sse > boxes[bi].sse)) bi = i;
+          }
+          if (bi < 0) break;
+          const { s, e, wt, axis } = boxes[bi];
+          const ch = axis === 0 ? cr : axis === 1 ? cg : cb;
+          cnt.fill(0);
+          wsum.fill(0);
+          for (let i = s; i < e; i++) {
+            const v = ch[idx[i]];
+            cnt[v]++;
+            wsum[v] += cw[idx[i]];
+          }
+          for (let v = 0, pos = s; v < 256; v++) {
+            const c = cnt[v];
+            cnt[v] = pos;
+            pos += c;
+          }
+          for (let i = s; i < e; i++) {
+            const c = idx[i];
+            tmp[cnt[ch[c]]++] = c;
+          }
+          idx.set(tmp.subarray(s, e), s);
+          let lo = 0;
+          while (wsum[lo] === 0) lo++;
+          let hi = 255;
+          while (wsum[hi] === 0) hi--;
+          let cut = lo;
+          for (let v = lo, acc = 0; v < hi; v++) {
+            acc += wsum[v];
+            cut = v;
+            if (acc * 2 >= wt) break;
+          }
+          let mid = s;
+          while (ch[idx[mid]] <= cut) mid++;
+          boxes[bi] = makeBox(s, mid);
+          boxes.push(makeBox(mid, e));
+        }
+        return boxes.map((bx) => bx.mean.map(Math.round)).sort(byLuma);
+      }
+
+      const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+
+      function readCssVars() {
+        const s = getComputedStyle(document.documentElement);
+        const num = (k, fb) => {
+          const v = parseFloat(s.getPropertyValue(k));
+          return Number.isFinite(v) ? v : fb;
+        };
+        const str = (k, fb) => s.getPropertyValue(k).trim() || fb;
+        return {
+          studSize: clamp(num('--mt-studSize', 14), 8, 48),
+          colorCount: Math.round(clamp(num('--mt-colorCount', 16), 4, 32)),
+          studHighlight: clamp(num('--mt-studHighlight', 0.7), 0, 1),
+          gapWidth: clamp(num('--mt-gapWidth', 1.5), 0, 6),
+          contrast: clamp(num('--mt-contrast', 1.15), 0.4, 2.5),
+          motion: str('--mt-motion', 'scan'),
+          motionSpeed: clamp(num('--mt-motionSpeed', 1), 0.2, 4),
+        };
+      }
+
+      let params = readCssVars();
+
+      function buildFallbackCanvas() {
+        const fc = document.createElement('canvas');
+        fc.width = 640;
+        fc.height = 420;
+        const fctx = fc.getContext('2d');
+        const sky = fctx.createLinearGradient(0, 0, 0, 260);
+        sky.addColorStop(0, '#12243f');
+        sky.addColorStop(0.55, '#34689a');
+        sky.addColorStop(1, '#efac6c');
+        fctx.fillStyle = sky;
+        fctx.fillRect(0, 0, 640, 420);
+
+        fctx.fillStyle = '#fff2cb';
+        fctx.beginPath();
+        fctx.arc(460, 118, 52, 0, Math.PI * 2);
+        fctx.fill();
+
+        fctx.fillStyle = '#253a58';
+        fctx.beginPath();
+        fctx.moveTo(0, 295);
+        fctx.lineTo(160, 168);
+        fctx.lineTo(318, 274);
+        fctx.lineTo(486, 150);
+        fctx.lineTo(640, 276);
+        fctx.lineTo(640, 420);
+        fctx.lineTo(0, 420);
+        fctx.closePath();
+        fctx.fill();
+        return fc;
+      }
+
+      function isCrossOriginUrl(url) {
+        try {
+          const u = new URL(url, window.location.href);
+          return u.origin !== window.location.origin;
+        } catch {
+          return false;
+        }
+      }
+
+      function resolveNotice(kind) {
+        const isFile = window.location.protocol === 'file:';
+        if (kind === 'tainted') {
+          if (isFile) {
+            return '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。';
+          }
+          return '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。';
+        }
+        if (isFile) {
+          return '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。';
+        }
+        return '没找到图片，现在显示的是示意图。请检查代码里的图片路径。';
+      }
+
+      function drawFallbackNotice() {
+        if (!usingFallback || !fallbackNotice || THUMB_SCALE > 1) return;
+        ctx.save();
+        ctx.font = '12px system-ui, -apple-system, sans-serif';
+        const padX = 10;
+        const maxW = Math.max(160, W - 32);
+        const metrics = ctx.measureText(fallbackNotice);
+        const boxW = Math.min(maxW, metrics.width + padX * 2);
+        ctx.fillStyle = 'rgba(10, 12, 16, 0.76)';
+        ctx.fillRect(14, H - 36, boxW, 24);
+        ctx.fillStyle = 'rgba(236, 240, 248, 0.88)';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fallbackNotice, 14 + padX, H - 24, boxW - padX * 2);
+        ctx.restore();
+      }
+
+      function drawCover(targetCtx, src, dstW, dstH) {
+        const sw = src.naturalWidth || src.width || 1;
+        const sh = src.naturalHeight || src.height || 1;
+        const scale = Math.max(dstW / sw, dstH / sh);
+        const dw = sw * scale;
+        const dh = sh * scale;
+        const dx = (dstW - dw) * 0.5;
+        const dy = (dstH - dh) * 0.5;
+        targetCtx.clearRect(0, 0, dstW, dstH);
+        targetCtx.drawImage(src, dx, dy, dw, dh);
+      }
+
+      function rebuildGrid(force = false) {
+        if (!sourceImg || W <= 0 || H <= 0) return;
+        const nextStep = Math.max(7, Math.round(params.studSize * THUMB_SCALE));
+        const nextCols = Math.max(1, Math.ceil(W / nextStep));
+        const nextRows = Math.max(1, Math.ceil(H / nextStep));
+        if (!force && rawCells && nextStep === cellStep && nextCols === cols && nextRows === rows) {
+          return;
+        }
+        cellStep = nextStep;
+        cols = nextCols;
+        rows = nextRows;
+        sampleCanvas.width = cols;
+        sampleCanvas.height = rows;
+        sampleCtx.imageSmoothingEnabled = true;
+        drawCover(sampleCtx, sourceImg, cols, rows);
+
+        let data;
+        try {
+          data = sampleCtx.getImageData(0, 0, cols, rows).data;
+        } catch {
+          usingFallback = true;
+          fallbackNotice = resolveNotice('tainted');
+          sourceImg = buildFallbackCanvas();
+          drawCover(sampleCtx, sourceImg, cols, rows);
+          data = sampleCtx.getImageData(0, 0, cols, rows).data;
+        }
+        rawCells = new Uint8ClampedArray(data);
+        brickKey = '';
+      }
+
+      function ensureBricks() {
+        if (!rawCells) return;
+        const key = `${cols}x${rows}|${params.colorCount}|${params.contrast.toFixed(2)}`;
+        if (key === brickKey && brickRgb) return;
+        brickKey = key;
+
+        const total = cols * rows;
+        const adjusted = new Uint8ClampedArray(total * 4);
+        const cFactor = params.contrast;
+        for (let i = 0, p = 0; i < total; i++, p += 4) {
+          if (rawCells[p + 3] < 32) {
+            adjusted[p + 3] = 0;
+            continue;
+          }
+          let r = (rawCells[p] / 255 - 0.5) * cFactor + 0.5;
+          let g = (rawCells[p + 1] / 255 - 0.5) * cFactor + 0.5;
+          let b = (rawCells[p + 2] / 255 - 0.5) * cFactor + 0.5;
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          r = clamp(lum + (r - lum) * 1.18, 0, 1);
+          g = clamp(lum + (g - lum) * 1.18, 0, 1);
+          b = clamp(lum + (b - lum) * 1.18, 0, 1);
+          adjusted[p] = Math.round(r * 255);
+          adjusted[p + 1] = Math.round(g * 255);
+          adjusted[p + 2] = Math.round(b * 255);
+          adjusted[p + 3] = 255;
+        }
+
+        // 先提取原图代表色再吸附到塑料积木色板，使整张画颜色数严格受控且充满塑料积木味
+        let activePalette = BRICK_COLORS;
+        if (params.colorCount < BRICK_COLORS.length) {
+          const cuts = quantizeMedianCut(adjusted, cols, rows, params.colorCount);
+          const snapped = [];
+          const seen = new Set();
+          for (let i = 0; i < cuts.length; i++) {
+            const bi = nearestColor(BRICK_COLORS, cuts[i][0], cuts[i][1], cuts[i][2]);
+            if (!seen.has(bi)) {
+              seen.add(bi);
+              snapped.push(BRICK_COLORS[bi]);
+            }
+          }
+          // 始终确保积木黑在候选里，让极暗部变成黑色积木
+          if (!seen.has(0) && snapped.length < params.colorCount) {
+            snapped.push(BRICK_COLORS[0]);
+          }
+          if (snapped.length > 0) activePalette = snapped;
+        }
+
+        brickRgb = new Uint8Array(total * 4);
+        for (let i = 0, p = 0; i < total; i++, p += 4) {
+          if (adjusted[p + 3] === 0) {
+            brickRgb[p + 3] = 0;
+            continue;
+          }
+          const ci = nearestColor(activePalette, adjusted[p], adjusted[p + 1], adjusted[p + 2]);
+          const c = activePalette[ci];
+          brickRgb[p] = c[0];
+          brickRgb[p + 1] = c[1];
+          brickRgb[p + 2] = c[2];
+          brickRgb[p + 3] = 255;
+        }
+      }
+
+      function resetIntro() {
+        introStart = performance.now();
+        introDone = false;
+      }
+
+      function isAnimated() {
+        if (reducedMotion || params.motion === 'none') return false;
+        if (params.motion === 'intro') return !introDone;
+        return true;
+      }
+
+      function renderFrame(nowMs) {
+        ctx.fillStyle = BASEPLATE;
+        ctx.fillRect(0, 0, W, H);
+        if (!imageReady || !rawCells) return;
+
+        ensureBricks();
+
+        const step = cellStep;
+        const gap = Math.min(step * 0.35, params.gapWidth * (THUMB_SCALE > 1 ? 1.15 : 1));
+        const box = Math.max(2, step - gap);
+        const pad = (step - box) * 0.5;
+        const studR = box * 0.31;
+        const hi = params.studHighlight;
+        const motion = reducedMotion ? 'none' : params.motion;
+        const t = (nowMs * 0.001) * params.motionSpeed;
+
+        let introProgress = 2;
+        if (motion === 'intro') {
+          if (!introStart) introStart = nowMs;
+          introProgress = ((nowMs - introStart) * 0.001 * params.motionSpeed) / 1.35;
+          if (introProgress >= 1.35) introDone = true;
+        }
+
+        const TWO_PI = Math.PI * 2;
+        for (let row = 0; row < rows; row++) {
+          const yBase = row * step;
+          const rowNorm = 1 - row / Math.max(1, rows);
+          for (let col = 0; col < cols; col++) {
+            const idx = (row * cols + col) * 4;
+            if (brickRgb[idx + 3] === 0) continue;
+
+            let scale = 1;
+            let lift = 0;
+            if (motion === 'intro' && !introDone) {
+              const jitter = hash2(col, row, 23) * 0.28;
+              const local = (introProgress - (rowNorm * 0.85 + jitter)) * 4.5;
+              if (local <= 0) continue;
+              scale = local < 1 ? 0.35 + 0.65 * local : 1;
+            } else if (motion === 'scan') {
+              const diag = (col / Math.max(1, cols) + row / Math.max(1, rows)) * 0.5;
+              const band = (t * 0.32) % 1.4 - 0.2;
+              const d = Math.abs(diag - band);
+              if (d < 0.13) lift = (1 - d / 0.13) * 32;
+            } else if (motion === 'wave') {
+              const wv = Math.sin(col * 0.25 - t * 2.5 + row * 0.12);
+              lift = wv * 14;
+              scale = 1 + wv * 0.04;
+            }
+
+            const bw = box * scale;
+            const bx = col * step + pad + (box - bw) * 0.5;
+            const by = yBase + pad + (box - bw) * 0.5;
+            const cx = bx + bw * 0.5;
+            const cy = by + bw * 0.5;
+            const sr = studR * scale;
+
+            const r = clamp(brickRgb[idx] + lift, 0, 255) | 0;
+            const g = clamp(brickRgb[idx + 1] + lift, 0, 255) | 0;
+            const b = clamp(brickRgb[idx + 2] + lift, 0, 255) | 0;
+
+            // 积木底片
+            ctx.fillStyle = `rgb(${r},${g},${b})`;
+            ctx.fillRect(bx, by, bw, bw);
+
+            // 底片顶亮边与底暗边
+            if (bw >= 7) {
+              ctx.fillStyle = `rgba(255,255,255,${(0.14 + hi * 0.12).toFixed(2)})`;
+              ctx.fillRect(bx, by, bw, 1.1);
+              ctx.fillStyle = 'rgba(0,0,0,0.26)';
+              ctx.fillRect(bx, by + bw - 1.2, bw, 1.2);
+            }
+
+            // 圆形凸点右下方投影
+            const off = Math.max(0.7, sr * 0.22);
+            ctx.fillStyle = `rgba(0,0,0,${(0.22 + hi * 0.22).toFixed(2)})`;
+            ctx.beginPath();
+            ctx.arc(cx + off, cy + off, sr, 0, TWO_PI);
+            ctx.fill();
+
+            // 凸点本体（略提亮）
+            const tr = clamp(r + 12, 0, 255) | 0;
+            const tg = clamp(g + 12, 0, 255) | 0;
+            const tb = clamp(b + 12, 0, 255) | 0;
+            ctx.fillStyle = `rgb(${tr},${tg},${tb})`;
+            ctx.beginPath();
+            ctx.arc(cx, cy, sr, 0, TWO_PI);
+            ctx.fill();
+
+            // 凸点左上弧形塑料高光
+            if (hi > 0.04 && sr >= 2.2) {
+              ctx.strokeStyle = `rgba(255,255,255,${(hi * 0.62).toFixed(2)})`;
+              ctx.lineWidth = Math.max(0.9, sr * 0.24);
+              ctx.beginPath();
+              ctx.arc(cx, cy, sr * 0.72, Math.PI * 0.95, Math.PI * 1.65);
+              ctx.stroke();
+            }
+          }
+        }
+
+        drawFallbackNotice();
+      }
+
+      let lastFrameTime = 0;
+      function loop(now) {
+        rafId = 0;
+        if (document.hidden) return;
+        if (now - lastFrameTime >= 32) {
+          lastFrameTime = now;
+          renderFrame(now);
+        }
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function scheduleRender(forceGrid = false) {
+        if (forceGrid && imageReady) rebuildGrid(true);
+        if (document.hidden) return;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        lastFrameTime = 0;
+        renderFrame(performance.now());
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = Math.max(1, window.innerWidth);
+        H = Math.max(1, window.innerHeight);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (imageReady) {
+          rebuildGrid(true);
+          scheduleRender(false);
+        } else {
+          ctx.fillStyle = BASEPLATE;
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
+
+      function loadImage(url) {
+        imageReady = false;
+        usingFallback = false;
+        fallbackNotice = '';
+        brickKey = '';
+        ctx.fillStyle = BASEPLATE;
+        ctx.fillRect(0, 0, W || window.innerWidth, H || window.innerHeight);
+
+        const img = new Image();
+        if (isCrossOriginUrl(url)) img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          sourceImg = img;
+          imageReady = true;
+          resetIntro();
+          rebuildGrid(true);
+          scheduleRender(false);
+        };
+        img.onerror = () => {
+          usingFallback = true;
+          fallbackNotice = resolveNotice(isCrossOriginUrl(url) ? 'tainted' : 'missing');
+          sourceImg = buildFallbackCanvas();
+          imageReady = true;
+          resetIntro();
+          rebuildGrid(true);
+          scheduleRender(false);
+        };
+        img.src = url;
+      }
+
+      const observer = new MutationObserver(() => {
+        const prev = params;
+        params = readCssVars();
+        if (prev.motion !== params.motion && params.motion === 'intro') {
+          resetIntro();
+        }
+        const needGrid = prev.studSize !== params.studSize;
+        scheduleRender(needGrid);
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+
+      window.addEventListener('resize', resize);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else {
+          scheduleRender(false);
+        }
+      });
+      reducedQuery.addEventListener('change', (e) => {
+        reducedMotion = e.matches;
+        scheduleRender(false);
+      });
+
+      resize();
+      loadImage(CONFIG.photo);
+    </script>
+  </body>
+</html>

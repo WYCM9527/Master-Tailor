@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>迪斯科镜片画</title>
+    <style>
+      :root {
+        --mt-bg: #08090e; /* 画布底色 */
+        --mt-mirrorSize: 13px; /* 镜片大小 */
+        --mt-specular: 0.65; /* 镜面反光 */
+        --mt-glare: 0.6; /* 亮处光晕 */
+        --mt-sparkleAmount: 0.28; /* 闪光数量 */
+        --mt-contrast: 1.2; /* 对比度 */
+        --mt-motion: twinkle; /* 动效 */
+        --mt-motionSpeed: 1; /* 动效速度 */
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-bg);
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <script>
+      /* 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。 */
+      const CONFIG = {
+        photo: '/samples/sample-6.webp', // 图片
+      };
+
+      const BG_COLOR = '#08090e';
+      let THUMB_SCALE = 1;
+      /* @mt:thumb-start */
+      if (window.__MT_ENV === 'thumb') {
+        THUMB_SCALE = 1.65;
+      }
+      /* @mt:thumb-end */
+
+      const canvas = document.getElementById('c');
+      const ctx = canvas.getContext('2d');
+      const sampleCanvas = document.createElement('canvas');
+      const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+      const glowCanvas = document.createElement('canvas');
+      const glowCtx = glowCanvas.getContext('2d');
+
+      const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      let reducedMotion = reducedQuery.matches;
+
+      let W = 0;
+      let H = 0;
+      let dpr = 1;
+      let cols = 0;
+      let rows = 0;
+      let cellStep = 13;
+      let cells = null;
+
+      let sourceImg = null;
+      let usingFallback = false;
+      let fallbackNotice = '';
+      let imageReady = false;
+      let rafId = 0;
+
+      // 内部依赖：无
+      function hash2(x, y, seed = 0) {
+        let h = (seed | 0) ^ 0x2545f491;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        h = ((h ^ (h >>> 16)) + (x | 0)) | 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        h = ((h ^ (h >>> 16)) + (y | 0)) | 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+      }
+
+      const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+
+      function readCssVars() {
+        const s = getComputedStyle(document.documentElement);
+        const num = (k, fb) => {
+          const v = parseFloat(s.getPropertyValue(k));
+          return Number.isFinite(v) ? v : fb;
+        };
+        const str = (k, fb) => s.getPropertyValue(k).trim() || fb;
+        return {
+          mirrorSize: clamp(num('--mt-mirrorSize', 13), 7, 48),
+          specular: clamp(num('--mt-specular', 0.65), 0, 1),
+          glare: clamp(num('--mt-glare', 0.6), 0, 1),
+          sparkleAmount: clamp(num('--mt-sparkleAmount', 0.28), 0, 1),
+          contrast: clamp(num('--mt-contrast', 1.2), 0.4, 2.5),
+          motion: str('--mt-motion', 'twinkle'),
+          motionSpeed: clamp(num('--mt-motionSpeed', 1), 0.2, 4),
+        };
+      }
+
+      let params = readCssVars();
+
+      function buildFallbackCanvas() {
+        const fc = document.createElement('canvas');
+        fc.width = 640;
+        fc.height = 420;
+        const fctx = fc.getContext('2d');
+        const sky = fctx.createLinearGradient(0, 0, 0, 260);
+        sky.addColorStop(0, '#12243f');
+        sky.addColorStop(0.55, '#34689a');
+        sky.addColorStop(1, '#efac6c');
+        fctx.fillStyle = sky;
+        fctx.fillRect(0, 0, 640, 420);
+
+        fctx.fillStyle = '#fff2cb';
+        fctx.beginPath();
+        fctx.arc(460, 118, 52, 0, Math.PI * 2);
+        fctx.fill();
+
+        fctx.fillStyle = '#253a58';
+        fctx.beginPath();
+        fctx.moveTo(0, 295);
+        fctx.lineTo(160, 168);
+        fctx.lineTo(318, 274);
+        fctx.lineTo(486, 150);
+        fctx.lineTo(640, 276);
+        fctx.lineTo(640, 420);
+        fctx.lineTo(0, 420);
+        fctx.closePath();
+        fctx.fill();
+        return fc;
+      }
+
+      function isCrossOriginUrl(url) {
+        try {
+          const u = new URL(url, window.location.href);
+          return u.origin !== window.location.origin;
+        } catch {
+          return false;
+        }
+      }
+
+      function resolveNotice(kind) {
+        const isFile = window.location.protocol === 'file:';
+        if (kind === 'tainted') {
+          if (isFile) {
+            return '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。';
+          }
+          return '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。';
+        }
+        if (isFile) {
+          return '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。';
+        }
+        return '没找到图片，现在显示的是示意图。请检查代码里的图片路径。';
+      }
+
+      function drawFallbackNotice() {
+        if (!usingFallback || !fallbackNotice || THUMB_SCALE > 1) return;
+        ctx.save();
+        ctx.font = '12px system-ui, -apple-system, sans-serif';
+        const padX = 10;
+        const maxW = Math.max(160, W - 32);
+        const metrics = ctx.measureText(fallbackNotice);
+        const boxW = Math.min(maxW, metrics.width + padX * 2);
+        ctx.fillStyle = 'rgba(10, 12, 16, 0.76)';
+        ctx.fillRect(14, H - 36, boxW, 24);
+        ctx.fillStyle = 'rgba(236, 240, 248, 0.88)';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fallbackNotice, 14 + padX, H - 24, boxW - padX * 2);
+        ctx.restore();
+      }
+
+      function drawCover(targetCtx, src, dstW, dstH) {
+        const sw = src.naturalWidth || src.width || 1;
+        const sh = src.naturalHeight || src.height || 1;
+        const scale = Math.max(dstW / sw, dstH / sh);
+        const dw = sw * scale;
+        const dh = sh * scale;
+        const dx = (dstW - dw) * 0.5;
+        const dy = (dstH - dh) * 0.5;
+        targetCtx.clearRect(0, 0, dstW, dstH);
+        targetCtx.drawImage(src, dx, dy, dw, dh);
+      }
+
+      function rebuildGrid(force = false) {
+        if (!sourceImg || W <= 0 || H <= 0) return;
+        const nextStep = Math.max(6, Math.round(params.mirrorSize * THUMB_SCALE));
+        const nextCols = Math.max(1, Math.ceil(W / nextStep));
+        const nextRows = Math.max(1, Math.ceil(H / nextStep));
+        if (!force && cells && nextStep === cellStep && nextCols === cols && nextRows === rows) {
+          return;
+        }
+        cellStep = nextStep;
+        cols = nextCols;
+        rows = nextRows;
+        sampleCanvas.width = cols;
+        sampleCanvas.height = rows;
+        sampleCtx.imageSmoothingEnabled = true;
+        drawCover(sampleCtx, sourceImg, cols, rows);
+
+        let data;
+        try {
+          data = sampleCtx.getImageData(0, 0, cols, rows).data;
+        } catch {
+          usingFallback = true;
+          fallbackNotice = resolveNotice('tainted');
+          sourceImg = buildFallbackCanvas();
+          drawCover(sampleCtx, sourceImg, cols, rows);
+          data = sampleCtx.getImageData(0, 0, cols, rows).data;
+        }
+        cells = new Uint8ClampedArray(data);
+      }
+
+      function isAnimated() {
+        return !reducedMotion && params.motion !== 'none';
+      }
+
+      function renderFrame(nowMs) {
+        ctx.fillStyle = BG_COLOR;
+        ctx.fillRect(0, 0, W, H);
+        if (!imageReady || !cells) return;
+
+        const step = cellStep;
+        const gap = Math.max(1, Math.round(step * 0.08));
+        const box = Math.max(2, step - gap);
+        const pad = (step - box) * 0.5;
+        const spec = params.specular;
+        const glare = params.glare;
+        const sparkleAmt = params.sparkleAmount;
+        const cFactor = params.contrast;
+        const motion = reducedMotion ? 'none' : params.motion;
+        const t = (nowMs * 0.001) * params.motionSpeed;
+
+        const useGlare = glare > 0.02;
+        if (useGlare) {
+          if (glowCanvas.width !== cols || glowCanvas.height !== rows) {
+            glowCanvas.width = cols;
+            glowCanvas.height = rows;
+          }
+          glowCtx.clearRect(0, 0, cols, rows);
+        }
+
+        const stars = [];
+
+        for (let row = 0; row < rows; row++) {
+          const y = row * step + pad;
+          for (let col = 0; col < cols; col++) {
+            const idx = (row * cols + col) * 4;
+            if (cells[idx + 3] < 32) continue;
+
+            const x = col * step + pad;
+            let nr = clamp((cells[idx] / 255 - 0.5) * cFactor + 0.5, 0, 1);
+            let ng = clamp((cells[idx + 1] / 255 - 0.5) * cFactor + 0.5, 0, 1);
+            let nb = clamp((cells[idx + 2] / 255 - 0.5) * cFactor + 0.5, 0, 1);
+            const lum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
+
+            const h1 = hash2(col, row, 31);
+            const h2 = hash2(col, row, 57);
+            // 每片镜面自带微小的法线倾角，造成各片亮度高低错落
+            const tilt = (h1 - 0.5) * spec * 0.36;
+
+            let flash = 0;
+            if (motion === 'twinkle') {
+              const wave = 0.5 + 0.5 * Math.sin(t * (1.8 + h2 * 3.4) + h1 * 6.283);
+              const thresh = 1 - sparkleAmt * 0.68;
+              if (wave > thresh) {
+                flash = ((wave - thresh) / Math.max(0.05, 1 - thresh)) * (0.45 + 0.55 * lum);
+              }
+            } else if (motion === 'scan') {
+              const diag = (col / Math.max(1, cols) + row / Math.max(1, rows)) * 0.5;
+              const band = (t * 0.34) % 1.4 - 0.2;
+              const d = Math.abs(diag - band);
+              if (d < 0.14) {
+                flash = (1 - d / 0.14) * (0.4 + 0.6 * h1);
+              }
+            } else {
+              // 静止时按 sparkleAmount 比例让一部分镜片处于反光高光态
+              if (h2 < sparkleAmt * 0.55 && lum > 0.28) {
+                flash = ((sparkleAmt * 0.55 - h2) / Math.max(0.05, sparkleAmt * 0.55)) * lum;
+              }
+            }
+
+            const baseR = clamp((nr + tilt) * 255 + flash * 165, 0, 255) | 0;
+            const baseG = clamp((ng + tilt) * 255 + flash * 165, 0, 255) | 0;
+            const baseB = clamp((nb + tilt) * 255 + flash * 175, 0, 255) | 0;
+
+            // 镜片中段本色
+            ctx.fillStyle = `rgb(${baseR},${baseG},${baseB})`;
+            ctx.fillRect(x, y, box, box);
+
+            // 竖向镜面光泽：上半段亮、顶沿锐利银边、下半段深影（零 createLinearGradient 开销）
+            if (spec > 0.03) {
+              const topH = box * 0.42;
+              ctx.fillStyle = `rgba(255,255,255,${(spec * (0.16 + lum * 0.24 + flash * 0.35)).toFixed(2)})`;
+              ctx.fillRect(x, y, box, topH);
+
+              ctx.fillStyle = `rgba(255,255,255,${(spec * 0.45).toFixed(2)})`;
+              ctx.fillRect(x, y, box, Math.max(1, box * 0.11));
+
+              const botH = box * 0.36;
+              ctx.fillStyle = `rgba(0,0,8,${(spec * 0.34).toFixed(2)})`;
+              ctx.fillRect(x, y + box - botH, box, botH);
+            }
+
+            const glarePower = Math.max(flash, lum > 0.72 ? (lum - 0.72) * 2.4 : 0);
+            if (useGlare && glarePower > 0.12) {
+              const gMix = clamp(glarePower, 0, 1);
+              const gr = clamp(baseR + (255 - baseR) * 0.65, 0, 255) | 0;
+              const gg = clamp(baseG + (255 - baseG) * 0.65, 0, 255) | 0;
+              const gb = clamp(baseB + (255 - baseB) * 0.72, 0, 255) | 0;
+              glowCtx.fillStyle = `rgba(${gr},${gg},${gb},${(gMix * 0.92).toFixed(2)})`;
+              glowCtx.fillRect(col, row, 1, 1);
+
+              if (flash > 0.58 && stars.length < 90) {
+                stars.push({ cx: x + box * 0.5, cy: y + box * 0.5, p: flash });
+              }
+            }
+          }
+        }
+
+        if (useGlare) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = glare * 0.68;
+          ctx.imageSmoothingEnabled = true;
+          ctx.drawImage(glowCanvas, 0, 0, cols, rows, 0, 0, W, H);
+          ctx.restore();
+        }
+
+        // 在最强反光镜片中心点缀十字星芒
+        if (stars.length > 0 && glare > 0.1) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+          ctx.lineWidth = 1.1;
+          for (let i = 0; i < stars.length; i++) {
+            const st = stars[i];
+            const arm = step * (0.55 + st.p * 0.75) * glare;
+            ctx.beginPath();
+            ctx.moveTo(st.cx - arm, st.cy);
+            ctx.lineTo(st.cx + arm, st.cy);
+            ctx.moveTo(st.cx, st.cy - arm);
+            ctx.lineTo(st.cx, st.cy + arm);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        drawFallbackNotice();
+      }
+
+      let lastFrameTime = 0;
+      function loop(now) {
+        rafId = 0;
+        if (document.hidden) return;
+        if (now - lastFrameTime >= 32) {
+          lastFrameTime = now;
+          renderFrame(now);
+        }
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function scheduleRender(forceGrid = false) {
+        if (forceGrid && imageReady) rebuildGrid(true);
+        if (document.hidden) return;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        lastFrameTime = 0;
+        renderFrame(performance.now());
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = Math.max(1, window.innerWidth);
+        H = Math.max(1, window.innerHeight);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (imageReady) {
+          rebuildGrid(true);
+          scheduleRender(false);
+        } else {
+          ctx.fillStyle = BG_COLOR;
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
+
+      function loadImage(url) {
+        imageReady = false;
+        usingFallback = false;
+        fallbackNotice = '';
+        ctx.fillStyle = BG_COLOR;
+        ctx.fillRect(0, 0, W || window.innerWidth, H || window.innerHeight);
+
+        const img = new Image();
+        if (isCrossOriginUrl(url)) img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          sourceImg = img;
+          imageReady = true;
+          rebuildGrid(true);
+          scheduleRender(false);
+        };
+        img.onerror = () => {
+          usingFallback = true;
+          fallbackNotice = resolveNotice(isCrossOriginUrl(url) ? 'tainted' : 'missing');
+          sourceImg = buildFallbackCanvas();
+          imageReady = true;
+          rebuildGrid(true);
+          scheduleRender(false);
+        };
+        img.src = url;
+      }
+
+      const observer = new MutationObserver(() => {
+        const prev = params;
+        params = readCssVars();
+        const needGrid = prev.mirrorSize !== params.mirrorSize;
+        scheduleRender(needGrid);
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+
+      window.addEventListener('resize', resize);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else {
+          scheduleRender(false);
+        }
+      });
+      reducedQuery.addEventListener('change', (e) => {
+        reducedMotion = e.matches;
+        scheduleRender(false);
+      });
+
+      resize();
+      loadImage(CONFIG.photo);
+    </script>
+  </body>
+</html>

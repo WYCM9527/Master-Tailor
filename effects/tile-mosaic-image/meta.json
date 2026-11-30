@@ -1,0 +1,168 @@
+{
+  "slug": "tile-mosaic-image",
+  "name": "瓷砖马赛克画",
+  "category": "ascii",
+  "sub": "block",
+  "summary": "图片铺成一块块带缝的小瓷砖，每块一个颜色，砖面微微鼓起，像墙上的马赛克拼画",
+  "tags": ["马赛克", "瓷砖", "拼贴", "肌理"],
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Mosaic 风格一类效果",
+    "license": "未使用其代码"
+  },
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "target": "config",
+      "type": "image",
+      "default": "/samples/sample-1.webp"
+    },
+    {
+      "key": "tileSize",
+      "label": "砖块大小",
+      "target": "css",
+      "type": "range",
+      "default": 14,
+      "min": 7,
+      "max": 32,
+      "step": 1,
+      "unit": "px"
+    },
+    {
+      "key": "tileShape",
+      "label": "砖形",
+      "target": "css",
+      "type": "select",
+      "default": "square",
+      "options": [
+        { "label": "方砖", "value": "square" },
+        { "label": "横砖", "value": "wide" },
+        { "label": "竖砖", "value": "tall" }
+      ]
+    },
+    {
+      "key": "gapWidth",
+      "label": "缝隙宽度",
+      "target": "css",
+      "type": "range",
+      "default": 2,
+      "min": 0,
+      "max": 6,
+      "step": 0.5,
+      "unit": "px"
+    },
+    {
+      "key": "gapColor",
+      "label": "缝隙颜色",
+      "target": "css",
+      "type": "color",
+      "default": "#1a1816",
+      "help": "缝隙宽度大于 0 时可见"
+    },
+    {
+      "key": "bevel",
+      "label": "立体感",
+      "target": "css",
+      "type": "range",
+      "default": 0.55,
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    },
+    {
+      "key": "jitter",
+      "label": "随机深浅",
+      "target": "css",
+      "type": "range",
+      "default": 0.2,
+      "min": 0,
+      "max": 0.6,
+      "step": 0.05,
+      "help": "让每块砖的深浅略有不同，更像手工铺的"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "target": "css",
+      "type": "select",
+      "default": "scan",
+      "help": "系统开了「减少动态效果」时保持静止",
+      "options": [
+        { "label": "静止", "value": "none" },
+        { "label": "扫光", "value": "scan" },
+        { "label": "波浪", "value": "wave" }
+      ]
+    },
+    {
+      "key": "motionSpeed",
+      "label": "动效速度",
+      "target": "css",
+      "type": "range",
+      "default": 1,
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    {
+      "id": "default",
+      "name": "深缝方砖",
+      "values": {
+        "tileSize": 14,
+        "tileShape": "square",
+        "gapWidth": 2,
+        "gapColor": "#1a1816",
+        "bevel": 0.55,
+        "jitter": 0.2,
+        "motion": "scan",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "wide-wall",
+      "name": "横砖墙",
+      "values": {
+        "tileSize": 15,
+        "tileShape": "wide",
+        "gapWidth": 2,
+        "gapColor": "#24201c",
+        "bevel": 0.65,
+        "jitter": 0.25,
+        "motion": "wave",
+        "motionSpeed": 0.9
+      }
+    },
+    {
+      "id": "tall-strip",
+      "name": "竖条砖",
+      "values": {
+        "tileSize": 14,
+        "tileShape": "tall",
+        "gapWidth": 1.5,
+        "gapColor": "#14161a",
+        "bevel": 0.5,
+        "jitter": 0.2,
+        "motion": "scan",
+        "motionSpeed": 1.1
+      }
+    },
+    {
+      "id": "white-grout",
+      "name": "白缝细砖",
+      "values": {
+        "tileSize": 11,
+        "tileShape": "square",
+        "gapWidth": 1.5,
+        "gapColor": "#e8e4dc",
+        "bevel": 0.45,
+        "jitter": 0.15,
+        "motion": "none",
+        "motionSpeed": 1
+      }
+    }
+  ],
+  "thumb": { "mode": "live" }
+}

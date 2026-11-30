@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>蜂巢马赛克画</title>
+    <style>
+      :root {
+        --mt-bg: #14161c; /* 画布底色 */
+        --mt-hexSize: 11px; /* 蜂巢大小 */
+        --mt-orientation: pointy; /* 朝向 */
+        --mt-gapWidth: 1.5px; /* 缝隙宽度 */
+        --mt-gapColor: #14161c; /* 缝隙颜色 */
+        --mt-contrast: 1.15; /* 对比度 */
+        --mt-motion: wave; /* 动效 */
+        --mt-motionSpeed: 1; /* 动效速度 */
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-gapColor);
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <script>
+      /* 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。 */
+      const CONFIG = {
+        photo: '/samples/sample-3.webp', // 图片
+      };
+
+      let THUMB_SCALE = 1;
+      /* @mt:thumb-start */
+      if (window.__MT_ENV === 'thumb') {
+        THUMB_SCALE = 1.65;
+      }
+      /* @mt:thumb-end */
+
+      const canvas = document.getElementById('c');
+      const ctx = canvas.getContext('2d');
+      const sampleCanvas = document.createElement('canvas');
+      const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+      const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      let reducedMotion = reducedQuery.matches;
+
+      let W = 0;
+      let H = 0;
+      let dpr = 1;
+      let sampleW = 0;
+      let sampleH = 0;
+      let sampleData = null;
+      let cells = [];
+      let cellKey = '';
+
+      let sourceImg = null;
+      let usingFallback = false;
+      let fallbackNotice = '';
+      let imageReady = false;
+      let rafId = 0;
+
+      // 内部依赖：无
+      function hexCenters(w, h, size, pointy = true) {
+        if (!(size > 0) || !Number.isFinite(size)) {
+          throw new RangeError('hexCenters 的 size 必须是正数');
+        }
+        const wide = Math.sqrt(3) * size;
+        const tight = 1.5 * size;
+        const out = [];
+        if (pointy) {
+          const rows = Math.ceil(h / tight) + 1;
+          const cols = Math.ceil(w / wide) + 1;
+          for (let r = -1; r <= rows; r++) {
+            const off = r & 1 ? wide / 2 : 0;
+            for (let c = -1; c <= cols; c++) out.push(c * wide + off, r * tight);
+          }
+        } else {
+          const cols = Math.ceil(w / tight) + 1;
+          const rows = Math.ceil(h / wide) + 1;
+          for (let c = -1; c <= cols; c++) {
+            const off = c & 1 ? wide / 2 : 0;
+            for (let r = -1; r <= rows; r++) out.push(c * tight, r * wide + off);
+          }
+        }
+        return new Float32Array(out);
+      }
+
+      const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+
+      function readCssVars() {
+        const s = getComputedStyle(document.documentElement);
+        const num = (k, fb) => {
+          const v = parseFloat(s.getPropertyValue(k));
+          return Number.isFinite(v) ? v : fb;
+        };
+        const str = (k, fb) => s.getPropertyValue(k).trim() || fb;
+        return {
+          hexSize: clamp(num('--mt-hexSize', 11), 5, 48),
+          orientation: str('--mt-orientation', 'pointy'),
+          gapWidth: clamp(num('--mt-gapWidth', 1.5), 0, 8),
+          gapColor: str('--mt-gapColor', '#14161c'),
+          contrast: clamp(num('--mt-contrast', 1.15), 0.4, 2.5),
+          motion: str('--mt-motion', 'wave'),
+          motionSpeed: clamp(num('--mt-motionSpeed', 1), 0.2, 4),
+        };
+      }
+
+      let params = readCssVars();
+
+      function buildFallbackCanvas() {
+        const fc = document.createElement('canvas');
+        fc.width = 640;
+        fc.height = 420;
+        const fctx = fc.getContext('2d');
+        const sky = fctx.createLinearGradient(0, 0, 0, 260);
+        sky.addColorStop(0, '#12243f');
+        sky.addColorStop(0.55, '#34689a');
+        sky.addColorStop(1, '#efac6c');
+        fctx.fillStyle = sky;
+        fctx.fillRect(0, 0, 640, 420);
+
+        fctx.fillStyle = '#fff2cb';
+        fctx.beginPath();
+        fctx.arc(460, 118, 52, 0, Math.PI * 2);
+        fctx.fill();
+
+        fctx.fillStyle = '#253a58';
+        fctx.beginPath();
+        fctx.moveTo(0, 295);
+        fctx.lineTo(160, 168);
+        fctx.lineTo(318, 274);
+        fctx.lineTo(486, 150);
+        fctx.lineTo(640, 276);
+        fctx.lineTo(640, 420);
+        fctx.lineTo(0, 420);
+        fctx.closePath();
+        fctx.fill();
+        return fc;
+      }
+
+      function isCrossOriginUrl(url) {
+        try {
+          const u = new URL(url, window.location.href);
+          return u.origin !== window.location.origin;
+        } catch {
+          return false;
+        }
+      }
+
+      function resolveNotice(kind) {
+        const isFile = window.location.protocol === 'file:';
+        if (kind === 'tainted') {
+          if (isFile) {
+            return '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。';
+          }
+          return '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。';
+        }
+        if (isFile) {
+          return '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。';
+        }
+        return '没找到图片，现在显示的是示意图。请检查代码里的图片路径。';
+      }
+
+      function drawFallbackNotice() {
+        if (!usingFallback || !fallbackNotice || THUMB_SCALE > 1) return;
+        ctx.save();
+        ctx.font = '12px system-ui, -apple-system, sans-serif';
+        const padX = 10;
+        const maxW = Math.max(160, W - 32);
+        const metrics = ctx.measureText(fallbackNotice);
+        const boxW = Math.min(maxW, metrics.width + padX * 2);
+        ctx.fillStyle = 'rgba(10, 12, 16, 0.76)';
+        ctx.fillRect(14, H - 36, boxW, 24);
+        ctx.fillStyle = 'rgba(236, 240, 248, 0.88)';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fallbackNotice, 14 + padX, H - 24, boxW - padX * 2);
+        ctx.restore();
+      }
+
+      function drawCover(targetCtx, src, dstW, dstH) {
+        const sw = src.naturalWidth || src.width || 1;
+        const sh = src.naturalHeight || src.height || 1;
+        const scale = Math.max(dstW / sw, dstH / sh);
+        const dw = sw * scale;
+        const dh = sh * scale;
+        const dx = (dstW - dw) * 0.5;
+        const dy = (dstH - dh) * 0.5;
+        targetCtx.clearRect(0, 0, dstW, dstH);
+        targetCtx.drawImage(src, dx, dy, dw, dh);
+      }
+
+      function rebuildSampleBuffer() {
+        if (!sourceImg || W <= 0 || H <= 0) return;
+        sampleW = Math.max(32, Math.round(W * 0.35));
+        sampleH = Math.max(32, Math.round(H * 0.35));
+        sampleCanvas.width = sampleW;
+        sampleCanvas.height = sampleH;
+        sampleCtx.imageSmoothingEnabled = true;
+        drawCover(sampleCtx, sourceImg, sampleW, sampleH);
+        try {
+          sampleData = sampleCtx.getImageData(0, 0, sampleW, sampleH).data;
+        } catch {
+          usingFallback = true;
+          fallbackNotice = resolveNotice('tainted');
+          sourceImg = buildFallbackCanvas();
+          drawCover(sampleCtx, sourceImg, sampleW, sampleH);
+          sampleData = sampleCtx.getImageData(0, 0, sampleW, sampleH).data;
+        }
+        cellKey = '';
+      }
+
+      function ensureHexCells() {
+        if (!sampleData) return;
+        const size = Math.max(4.5, params.hexSize * THUMB_SCALE);
+        const pointy = params.orientation !== 'flat';
+        const key = `${W}x${H}|${size.toFixed(1)}|${pointy ? 'p' : 'f'}`;
+        if (key === cellKey && cells.length > 0) return;
+        cellKey = key;
+        cells = [];
+
+        const centers = hexCenters(W, H, size, pointy);
+        const rad = size * 0.55;
+        const offsets = [
+          [0, 0],
+          [-rad, 0],
+          [rad, 0],
+          [0, -rad],
+          [0, rad],
+        ];
+
+        for (let k = 0; k < centers.length; k += 2) {
+          const cx = centers[k];
+          const cy = centers[k + 1];
+          let sr = 0;
+          let sg = 0;
+          let sb = 0;
+          let count = 0;
+          for (let j = 0; j < offsets.length; j++) {
+            const sx = clamp(Math.round(((cx + offsets[j][0]) / W) * (sampleW - 1)), 0, sampleW - 1);
+            const sy = clamp(Math.round(((cy + offsets[j][1]) / H) * (sampleH - 1)), 0, sampleH - 1);
+            const p = (sy * sampleW + sx) * 4;
+            if (sampleData[p + 3] < 32) continue;
+            sr += sampleData[p];
+            sg += sampleData[p + 1];
+            sb += sampleData[p + 2];
+            count++;
+          }
+          if (count === 0) continue;
+          cells.push({
+            cx,
+            cy,
+            r: sr / count,
+            g: sg / count,
+            b: sb / count,
+          });
+        }
+      }
+
+      const COS_POINTY = new Float32Array(6);
+      const SIN_POINTY = new Float32Array(6);
+      const COS_FLAT = new Float32Array(6);
+      const SIN_FLAT = new Float32Array(6);
+      for (let i = 0; i < 6; i++) {
+        const ap = (Math.PI / 3) * i - Math.PI / 6;
+        const af = (Math.PI / 3) * i;
+        COS_POINTY[i] = Math.cos(ap);
+        SIN_POINTY[i] = Math.sin(ap);
+        COS_FLAT[i] = Math.cos(af);
+        SIN_FLAT[i] = Math.sin(af);
+      }
+
+      function isAnimated() {
+        return !reducedMotion && params.motion !== 'none';
+      }
+
+      function renderFrame(nowMs) {
+        ctx.fillStyle = params.gapColor;
+        ctx.fillRect(0, 0, W, H);
+        if (!imageReady || !sampleData) return;
+
+        ensureHexCells();
+
+        const size = Math.max(4.5, params.hexSize * THUMB_SCALE);
+        const pointy = params.orientation !== 'flat';
+        const cosArr = pointy ? COS_POINTY : COS_FLAT;
+        const sinArr = pointy ? SIN_POINTY : SIN_FLAT;
+        const gap = params.gapWidth * (THUMB_SCALE > 1 ? 1.15 : 1);
+        const baseR = gap <= 0.05 ? size + 0.42 : Math.max(1.2, size - gap / Math.sqrt(3));
+        const cFactor = params.contrast;
+        const motion = reducedMotion ? 'none' : params.motion;
+        const t = (nowMs * 0.001) * params.motionSpeed;
+        const halfW = W * 0.5;
+        const halfH = H * 0.5;
+        const maxDist = Math.hypot(halfW, halfH) || 1;
+
+        for (let i = 0; i < cells.length; i++) {
+          const cell = cells[i];
+          let rMod = baseR;
+          let lumLift = 0;
+
+          if (motion === 'wave') {
+            const wv = Math.sin((cell.cx / W) * 8 - t * 2.5 + (cell.cy / H) * 4);
+            rMod = baseR * (1 + wv * 0.055);
+            lumLift = wv * 10;
+          } else if (motion === 'ripple') {
+            const d = Math.hypot(cell.cx - halfW, cell.cy - halfH) / maxDist;
+            const rp = Math.sin(d * 14 - t * 3);
+            rMod = baseR * (1 + rp * 0.06);
+            lumLift = rp * 12;
+          }
+
+          const cr = clamp(((cell.r / 255 - 0.5) * cFactor + 0.5) * 255 + lumLift, 0, 255) | 0;
+          const cg = clamp(((cell.g / 255 - 0.5) * cFactor + 0.5) * 255 + lumLift, 0, 255) | 0;
+          const cb = clamp(((cell.b / 255 - 0.5) * cFactor + 0.5) * 255 + lumLift, 0, 255) | 0;
+
+          ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+          ctx.beginPath();
+          ctx.moveTo(cell.cx + cosArr[0] * rMod, cell.cy + sinArr[0] * rMod);
+          for (let v = 1; v < 6; v++) {
+            ctx.lineTo(cell.cx + cosArr[v] * rMod, cell.cy + sinArr[v] * rMod);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        drawFallbackNotice();
+      }
+
+      let lastFrameTime = 0;
+      function loop(now) {
+        rafId = 0;
+        if (document.hidden) return;
+        if (now - lastFrameTime >= 32) {
+          lastFrameTime = now;
+          renderFrame(now);
+        }
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function scheduleRender() {
+        if (document.hidden) return;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        lastFrameTime = 0;
+        renderFrame(performance.now());
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = Math.max(1, window.innerWidth);
+        H = Math.max(1, window.innerHeight);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (imageReady) {
+          rebuildSampleBuffer();
+          scheduleRender();
+        } else {
+          ctx.fillStyle = params.gapColor;
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
+
+      function loadImage(url) {
+        imageReady = false;
+        usingFallback = false;
+        fallbackNotice = '';
+        cellKey = '';
+        ctx.fillStyle = params.gapColor;
+        ctx.fillRect(0, 0, W || window.innerWidth, H || window.innerHeight);
+
+        const img = new Image();
+        if (isCrossOriginUrl(url)) img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          sourceImg = img;
+          imageReady = true;
+          rebuildSampleBuffer();
+          scheduleRender();
+        };
+        img.onerror = () => {
+          usingFallback = true;
+          fallbackNotice = resolveNotice(isCrossOriginUrl(url) ? 'tainted' : 'missing');
+          sourceImg = buildFallbackCanvas();
+          imageReady = true;
+          rebuildSampleBuffer();
+          scheduleRender();
+        };
+        img.src = url;
+      }
+
+      const observer = new MutationObserver(() => {
+        params = readCssVars();
+        scheduleRender();
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+
+      window.addEventListener('resize', resize);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else {
+          scheduleRender();
+        }
+      });
+      reducedQuery.addEventListener('change', (e) => {
+        reducedMotion = e.matches;
+        scheduleRender();
+      });
+
+      resize();
+      loadImage(CONFIG.photo);
+    </script>
+  </body>
+</html>

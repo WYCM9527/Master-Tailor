@@ -1,0 +1,154 @@
+{
+  "slug": "disco-mirror-image",
+  "name": "迪斯科镜片画",
+  "category": "ascii",
+  "sub": "block",
+  "summary": "图片贴满一块块小镜片，每片带一道反光，亮处晕出白色眩光，镜片此起彼伏地闪",
+  "tags": ["迪斯科", "镜面", "闪光", "眩光", "派对"],
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Disco 风格一类效果",
+    "license": "未使用其代码"
+  },
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "target": "config",
+      "type": "image",
+      "default": "/samples/sample-6.webp"
+    },
+    {
+      "key": "mirrorSize",
+      "label": "镜片大小",
+      "target": "css",
+      "type": "range",
+      "default": 13,
+      "min": 7,
+      "max": 28,
+      "step": 1,
+      "unit": "px"
+    },
+    {
+      "key": "specular",
+      "label": "镜面反光",
+      "target": "css",
+      "type": "range",
+      "default": 0.65,
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    },
+    {
+      "key": "glare",
+      "label": "亮处光晕",
+      "target": "css",
+      "type": "range",
+      "default": 0.6,
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    },
+    {
+      "key": "sparkleAmount",
+      "label": "闪光数量",
+      "target": "css",
+      "type": "range",
+      "default": 0.28,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "help": "静止时决定有多少镜片带高光"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "target": "css",
+      "type": "range",
+      "default": 1.2,
+      "min": 0.6,
+      "max": 2,
+      "step": 0.05,
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "target": "css",
+      "type": "select",
+      "default": "twinkle",
+      "help": "系统开了「减少动态效果」时保持静止",
+      "options": [
+        { "label": "静止", "value": "none" },
+        { "label": "闪烁", "value": "twinkle" },
+        { "label": "扫光", "value": "scan" }
+      ]
+    },
+    {
+      "key": "motionSpeed",
+      "label": "动效速度",
+      "target": "css",
+      "type": "range",
+      "default": 1,
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    {
+      "id": "default",
+      "name": "镜面球",
+      "values": {
+        "mirrorSize": 13,
+        "specular": 0.65,
+        "glare": 0.6,
+        "sparkleAmount": 0.28,
+        "contrast": 1.2,
+        "motion": "twinkle",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "full-sparkle",
+      "name": "满屏闪",
+      "values": {
+        "mirrorSize": 11,
+        "specular": 0.8,
+        "glare": 0.8,
+        "sparkleAmount": 0.6,
+        "contrast": 1.25,
+        "motion": "twinkle",
+        "motionSpeed": 1.4
+      }
+    },
+    {
+      "id": "soft-large",
+      "name": "柔光大片",
+      "values": {
+        "mirrorSize": 20,
+        "specular": 0.55,
+        "glare": 0.5,
+        "sparkleAmount": 0.2,
+        "contrast": 1.15,
+        "motion": "scan",
+        "motionSpeed": 0.8
+      }
+    },
+    {
+      "id": "still-mirror",
+      "name": "静止镜片",
+      "values": {
+        "mirrorSize": 13,
+        "specular": 0.65,
+        "glare": 0.55,
+        "sparkleAmount": 0.25,
+        "contrast": 1.2,
+        "motion": "none",
+        "motionSpeed": 1
+      }
+    }
+  ],
+  "thumb": { "mode": "live" }
+}

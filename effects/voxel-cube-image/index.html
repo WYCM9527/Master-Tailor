@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>立体方块画</title>
+    <style>
+      :root {
+        --mt-bg: #0f1218; /* 画布底色 */
+        --mt-cubeSize: 14px; /* 方块大小 */
+        --mt-elevation: 1.2; /* 高低起伏 */
+        --mt-shadeDepth: 0.55; /* 立体阴影 */
+        --mt-strokeWidth: 0px; /* 描边 */
+        --mt-lightRight: 0; /* 右侧打光 */
+        --mt-contrast: 1.15; /* 对比度 */
+        --mt-motion: wave; /* 动效 */
+        --mt-motionSpeed: 1; /* 动效速度 */
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-bg);
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <script>
+      /* 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。 */
+      const CONFIG = {
+        photo: '/samples/sample-4.webp', // 图片
+      };
+
+      const BG_COLOR = '#0f1218';
+      let THUMB_SCALE = 1;
+      /* @mt:thumb-start */
+      if (window.__MT_ENV === 'thumb') {
+        THUMB_SCALE = 1.65;
+      }
+      /* @mt:thumb-end */
+
+      const canvas = document.getElementById('c');
+      const ctx = canvas.getContext('2d');
+      const sampleCanvas = document.createElement('canvas');
+      const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+      const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      let reducedMotion = reducedQuery.matches;
+
+      let W = 0;
+      let H = 0;
+      let dpr = 1;
+      let sampleW = 0;
+      let sampleH = 0;
+      let sampleData = null;
+      let voxels = [];
+      let voxelKey = '';
+
+      let sourceImg = null;
+      let usingFallback = false;
+      let fallbackNotice = '';
+      let imageReady = false;
+      let rafId = 0;
+
+      const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+
+      function readCssVars() {
+        const s = getComputedStyle(document.documentElement);
+        const num = (k, fb) => {
+          const v = parseFloat(s.getPropertyValue(k));
+          return Number.isFinite(v) ? v : fb;
+        };
+        const str = (k, fb) => s.getPropertyValue(k).trim() || fb;
+        return {
+          cubeSize: clamp(num('--mt-cubeSize', 14), 7, 48),
+          elevation: clamp(num('--mt-elevation', 1.2), 0, 3.5),
+          shadeDepth: clamp(num('--mt-shadeDepth', 0.55), 0.1, 0.95),
+          strokeWidth: clamp(num('--mt-strokeWidth', 0), 0, 3),
+          lightRight: num('--mt-lightRight', 0) >= 0.5,
+          contrast: clamp(num('--mt-contrast', 1.15), 0.4, 2.5),
+          motion: str('--mt-motion', 'wave'),
+          motionSpeed: clamp(num('--mt-motionSpeed', 1), 0.2, 4),
+        };
+      }
+
+      let params = readCssVars();
+
+      function buildFallbackCanvas() {
+        const fc = document.createElement('canvas');
+        fc.width = 640;
+        fc.height = 420;
+        const fctx = fc.getContext('2d');
+        const sky = fctx.createLinearGradient(0, 0, 0, 260);
+        sky.addColorStop(0, '#12243f');
+        sky.addColorStop(0.55, '#34689a');
+        sky.addColorStop(1, '#efac6c');
+        fctx.fillStyle = sky;
+        fctx.fillRect(0, 0, 640, 420);
+
+        fctx.fillStyle = '#fff2cb';
+        fctx.beginPath();
+        fctx.arc(460, 118, 52, 0, Math.PI * 2);
+        fctx.fill();
+
+        fctx.fillStyle = '#253a58';
+        fctx.beginPath();
+        fctx.moveTo(0, 295);
+        fctx.lineTo(160, 168);
+        fctx.lineTo(318, 274);
+        fctx.lineTo(486, 150);
+        fctx.lineTo(640, 276);
+        fctx.lineTo(640, 420);
+        fctx.lineTo(0, 420);
+        fctx.closePath();
+        fctx.fill();
+        return fc;
+      }
+
+      function isCrossOriginUrl(url) {
+        try {
+          const u = new URL(url, window.location.href);
+          return u.origin !== window.location.origin;
+        } catch {
+          return false;
+        }
+      }
+
+      function resolveNotice(kind) {
+        const isFile = window.location.protocol === 'file:';
+        if (kind === 'tainted') {
+          if (isFile) {
+            return '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。';
+          }
+          return '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。';
+        }
+        if (isFile) {
+          return '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。';
+        }
+        return '没找到图片，现在显示的是示意图。请检查代码里的图片路径。';
+      }
+
+      function drawFallbackNotice() {
+        if (!usingFallback || !fallbackNotice || THUMB_SCALE > 1) return;
+        ctx.save();
+        ctx.font = '12px system-ui, -apple-system, sans-serif';
+        const padX = 10;
+        const maxW = Math.max(160, W - 32);
+        const metrics = ctx.measureText(fallbackNotice);
+        const boxW = Math.min(maxW, metrics.width + padX * 2);
+        ctx.fillStyle = 'rgba(10, 12, 16, 0.76)';
+        ctx.fillRect(14, H - 36, boxW, 24);
+        ctx.fillStyle = 'rgba(236, 240, 248, 0.88)';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fallbackNotice, 14 + padX, H - 24, boxW - padX * 2);
+        ctx.restore();
+      }
+
+      function drawCover(targetCtx, src, dstW, dstH) {
+        const sw = src.naturalWidth || src.width || 1;
+        const sh = src.naturalHeight || src.height || 1;
+        const scale = Math.max(dstW / sw, dstH / sh);
+        const dw = sw * scale;
+        const dh = sh * scale;
+        const dx = (dstW - dw) * 0.5;
+        const dy = (dstH - dh) * 0.5;
+        targetCtx.clearRect(0, 0, dstW, dstH);
+        targetCtx.drawImage(src, dx, dy, dw, dh);
+      }
+
+      function rebuildSampleBuffer() {
+        if (!sourceImg || W <= 0 || H <= 0) return;
+        sampleW = Math.max(32, Math.round(W * 0.35));
+        sampleH = Math.max(32, Math.round(H * 0.35));
+        sampleCanvas.width = sampleW;
+        sampleCanvas.height = sampleH;
+        sampleCtx.imageSmoothingEnabled = true;
+        drawCover(sampleCtx, sourceImg, sampleW, sampleH);
+        try {
+          sampleData = sampleCtx.getImageData(0, 0, sampleW, sampleH).data;
+        } catch {
+          usingFallback = true;
+          fallbackNotice = resolveNotice('tainted');
+          sourceImg = buildFallbackCanvas();
+          drawCover(sampleCtx, sourceImg, sampleW, sampleH);
+          sampleData = sampleCtx.getImageData(0, 0, sampleW, sampleH).data;
+        }
+        voxelKey = '';
+      }
+
+      function ensureVoxels() {
+        if (!sampleData) return;
+        const R = Math.max(5.5, params.cubeSize * 0.72 * THUMB_SCALE);
+        const key = `${W}x${H}|${R.toFixed(1)}`;
+        if (key === voxelKey && voxels.length > 0) return;
+        voxelKey = key;
+        voxels = [];
+
+        const dx = Math.sqrt(3) * R;
+        const dy = 1.5 * R;
+        const rows = Math.ceil(H / dy) + 3;
+        const cols = Math.ceil(W / dx) + 2;
+
+        // 按从上到下顺序生成，绘制时前景柱体自然遮挡后方底边（画家算法）
+        for (let r = -1; r <= rows; r++) {
+          const offX = r & 1 ? dx * 0.5 : 0;
+          const cy = r * dy;
+          for (let c = -1; c <= cols; c++) {
+            const cx = c * dx + offX;
+            const sx = clamp(Math.round((cx / W) * (sampleW - 1)), 0, sampleW - 1);
+            const sy = clamp(Math.round((cy / H) * (sampleH - 1)), 0, sampleH - 1);
+            const p = (sy * sampleW + sx) * 4;
+            if (sampleData[p + 3] < 32) continue;
+            voxels.push({
+              cx,
+              cy,
+              r: sampleData[p],
+              g: sampleData[p + 1],
+              b: sampleData[p + 2],
+            });
+          }
+        }
+      }
+
+      function isAnimated() {
+        return !reducedMotion && params.motion !== 'none';
+      }
+
+      function renderFrame(nowMs) {
+        ctx.fillStyle = BG_COLOR;
+        ctx.fillRect(0, 0, W, H);
+        if (!imageReady || !sampleData) return;
+
+        ensureVoxels();
+
+        const R = Math.max(5.5, params.cubeSize * 0.72 * THUMB_SCALE);
+        // 无描边时略微外扩 0.35px 消除抗锯齿接缝，平铺时严丝合缝
+        const Rp = params.strokeWidth <= 0.05 ? R + 0.36 : R;
+        const hx = Math.sqrt(3) * 0.5 * Rp;
+        const hy = 0.5 * Rp;
+
+        const elev = params.elevation;
+        const shade = params.shadeDepth;
+        const stroke = params.strokeWidth;
+        const lightRight = params.lightRight;
+        const cFactor = params.contrast;
+        const motion = reducedMotion ? 'none' : params.motion;
+        const t = (nowMs * 0.001) * params.motionSpeed;
+
+        const topMul = 1 + shade * 0.22;
+        const litMul = 1 - shade * 0.26;
+        const darkMul = 1 - shade * 0.62;
+        const leftMul = lightRight ? darkMul : litMul;
+        const rightMul = lightRight ? litMul : darkMul;
+
+        const halfW = W * 0.5;
+        const halfH = H * 0.5;
+        const maxDist = Math.hypot(halfW, halfH) || 1;
+        const breatheMod = motion === 'breathe' ? 0.8 + 0.28 * Math.sin(t * 2.1) : 1;
+
+        if (stroke > 0.05) {
+          ctx.strokeStyle = 'rgba(10, 12, 18, 0.72)';
+          ctx.lineWidth = stroke;
+          ctx.lineJoin = 'round';
+        }
+
+        for (let i = 0; i < voxels.length; i++) {
+          const v = voxels[i];
+          const cr = clamp((v.r / 255 - 0.5) * cFactor + 0.5, 0, 1) * 255;
+          const cg = clamp((v.g / 255 - 0.5) * cFactor + 0.5, 0, 1) * 255;
+          const cb = clamp((v.b / 255 - 0.5) * cFactor + 0.5, 0, 1) * 255;
+          const lum = (0.299 * cr + 0.587 * cg + 0.114 * cb) / 255;
+
+          let animLift = 0;
+          if (motion === 'wave') {
+            animLift = (0.5 + 0.5 * Math.sin((v.cx / W) * 7.5 - t * 2.5 + (v.cy / H) * 4.5)) * R * 0.55;
+          } else if (motion === 'ripple') {
+            const d = Math.hypot(v.cx - halfW, v.cy - halfH) / maxDist;
+            animLift = (0.5 + 0.5 * Math.sin(d * 14 - t * 3)) * R * 0.62;
+          }
+
+          const lift = lum * elev * R * 1.65 * breatheMod + animLift;
+          const cx = v.cx;
+          const topCy = v.cy - lift;
+          const baseCy = v.cy;
+
+          // 顶面菱形顶点：(cx, topCy - Rp), (cx + hx, topCy - hy), (cx, topCy), (cx - hx, topCy - hy)
+          // 侧面下沿落在基准层：(cx - hx, baseCy + hy), (cx, baseCy + Rp), (cx + hx, baseCy + hy)
+          // 注意当 lift = 0 时，顶面 + 左下平行四边形 + 右下平行四边形精确拼成尖顶正六边形！
+
+          // 左侧柱面
+          ctx.fillStyle = `rgb(${clamp(cr * leftMul, 0, 255) | 0},${clamp(cg * leftMul, 0, 255) | 0},${clamp(cb * leftMul, 0, 255) | 0})`;
+          ctx.beginPath();
+          ctx.moveTo(cx - hx, topCy - hy);
+          ctx.lineTo(cx, topCy);
+          ctx.lineTo(cx, baseCy + Rp);
+          ctx.lineTo(cx - hx, baseCy + hy);
+          ctx.closePath();
+          ctx.fill();
+          if (stroke > 0.05) ctx.stroke();
+
+          // 右侧柱面
+          ctx.fillStyle = `rgb(${clamp(cr * rightMul, 0, 255) | 0},${clamp(cg * rightMul, 0, 255) | 0},${clamp(cb * rightMul, 0, 255) | 0})`;
+          ctx.beginPath();
+          ctx.moveTo(cx, topCy);
+          ctx.lineTo(cx + hx, topCy - hy);
+          ctx.lineTo(cx + hx, baseCy + hy);
+          ctx.lineTo(cx, baseCy + Rp);
+          ctx.closePath();
+          ctx.fill();
+          if (stroke > 0.05) ctx.stroke();
+
+          // 顶面菱形
+          ctx.fillStyle = `rgb(${clamp(cr * topMul, 0, 255) | 0},${clamp(cg * topMul, 0, 255) | 0},${clamp(cb * topMul, 0, 255) | 0})`;
+          ctx.beginPath();
+          ctx.moveTo(cx, topCy - Rp);
+          ctx.lineTo(cx + hx, topCy - hy);
+          ctx.lineTo(cx, topCy);
+          ctx.lineTo(cx - hx, topCy - hy);
+          ctx.closePath();
+          ctx.fill();
+          if (stroke > 0.05) ctx.stroke();
+        }
+
+        drawFallbackNotice();
+      }
+
+      let lastFrameTime = 0;
+      function loop(now) {
+        rafId = 0;
+        if (document.hidden) return;
+        if (now - lastFrameTime >= 32) {
+          lastFrameTime = now;
+          renderFrame(now);
+        }
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function scheduleRender() {
+        if (document.hidden) return;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        lastFrameTime = 0;
+        renderFrame(performance.now());
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = Math.max(1, window.innerWidth);
+        H = Math.max(1, window.innerHeight);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (imageReady) {
+          rebuildSampleBuffer();
+          scheduleRender();
+        } else {
+          ctx.fillStyle = BG_COLOR;
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
+
+      function loadImage(url) {
+        imageReady = false;
+        usingFallback = false;
+        fallbackNotice = '';
+        voxelKey = '';
+        ctx.fillStyle = BG_COLOR;
+        ctx.fillRect(0, 0, W || window.innerWidth, H || window.innerHeight);
+
+        const img = new Image();
+        if (isCrossOriginUrl(url)) img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          sourceImg = img;
+          imageReady = true;
+          rebuildSampleBuffer();
+          scheduleRender();
+        };
+        img.onerror = () => {
+          usingFallback = true;
+          fallbackNotice = resolveNotice(isCrossOriginUrl(url) ? 'tainted' : 'missing');
+          sourceImg = buildFallbackCanvas();
+          imageReady = true;
+          rebuildSampleBuffer();
+          scheduleRender();
+        };
+        img.src = url;
+      }
+
+      const observer = new MutationObserver(() => {
+        params = readCssVars();
+        scheduleRender();
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+
+      window.addEventListener('resize', resize);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else {
+          scheduleRender();
+        }
+      });
+      reducedQuery.addEventListener('change', (e) => {
+        reducedMotion = e.matches;
+        scheduleRender();
+      });
+
+      resize();
+      loadImage(CONFIG.photo);
+    </script>
+  </body>
+</html>

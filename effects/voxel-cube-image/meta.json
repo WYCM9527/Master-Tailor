@@ -1,0 +1,168 @@
+{
+  "slug": "voxel-cube-image",
+  "name": "立体方块画",
+  "category": "ascii",
+  "sub": "block",
+  "summary": "图片变成斜着看的一个个小立方体，每块露出明暗不同的三个面，亮处的方块高出一截",
+  "tags": ["体素", "立方体", "等轴测", "浮雕", "立体"],
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Voxel 风格一类效果",
+    "license": "未使用其代码"
+  },
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "target": "config",
+      "type": "image",
+      "default": "/samples/sample-4.webp"
+    },
+    {
+      "key": "cubeSize",
+      "label": "方块大小",
+      "target": "css",
+      "type": "range",
+      "default": 14,
+      "min": 7,
+      "max": 30,
+      "step": 1,
+      "unit": "px"
+    },
+    {
+      "key": "elevation",
+      "label": "高低起伏",
+      "target": "css",
+      "type": "range",
+      "default": 1.2,
+      "min": 0,
+      "max": 3,
+      "step": 0.1,
+      "help": "越亮的方块升得越高，调到最低就是平铺"
+    },
+    {
+      "key": "shadeDepth",
+      "label": "立体阴影",
+      "target": "css",
+      "type": "range",
+      "default": 0.55,
+      "min": 0.15,
+      "max": 0.9,
+      "step": 0.05,
+      "help": "调高后顶面与侧面的明暗反差更强"
+    },
+    {
+      "key": "strokeWidth",
+      "label": "描边",
+      "target": "css",
+      "type": "range",
+      "default": 0,
+      "min": 0,
+      "max": 2,
+      "step": 0.25,
+      "unit": "px"
+    },
+    {
+      "key": "lightRight",
+      "label": "右侧打光",
+      "target": "css",
+      "type": "toggle",
+      "default": false
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "target": "css",
+      "type": "range",
+      "default": 1.15,
+      "min": 0.6,
+      "max": 2,
+      "step": 0.05,
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "target": "css",
+      "type": "select",
+      "default": "wave",
+      "help": "系统开了「减少动态效果」时保持静止",
+      "options": [
+        { "label": "静止", "value": "none" },
+        { "label": "波浪", "value": "wave" },
+        { "label": "涟漪", "value": "ripple" },
+        { "label": "呼吸", "value": "breathe" }
+      ]
+    },
+    {
+      "key": "motionSpeed",
+      "label": "动效速度",
+      "target": "css",
+      "type": "range",
+      "default": 1,
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    {
+      "id": "default",
+      "name": "浮雕方块",
+      "values": {
+        "cubeSize": 14,
+        "elevation": 1.2,
+        "shadeDepth": 0.55,
+        "strokeWidth": 0,
+        "lightRight": false,
+        "contrast": 1.15,
+        "motion": "wave",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "flat-honeycomb",
+      "name": "平铺蜂窝",
+      "values": {
+        "cubeSize": 12,
+        "elevation": 0,
+        "shadeDepth": 0.5,
+        "strokeWidth": 0,
+        "lightRight": false,
+        "contrast": 1.2,
+        "motion": "breathe",
+        "motionSpeed": 0.9
+      }
+    },
+    {
+      "id": "outlined-large",
+      "name": "大方块描边",
+      "values": {
+        "cubeSize": 22,
+        "elevation": 1.6,
+        "shadeDepth": 0.6,
+        "strokeWidth": 1,
+        "lightRight": false,
+        "contrast": 1.2,
+        "motion": "ripple",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "right-lit",
+      "name": "右侧打光",
+      "values": {
+        "cubeSize": 15,
+        "elevation": 1.4,
+        "shadeDepth": 0.65,
+        "strokeWidth": 0.5,
+        "lightRight": true,
+        "contrast": 1.2,
+        "motion": "wave",
+        "motionSpeed": 1
+      }
+    }
+  ],
+  "thumb": { "mode": "live" }
+}

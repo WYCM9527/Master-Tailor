@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>像素画</title>
+    <style>
+      :root {
+        --mt-bg: #0c0e14; /* 画布底色 */
+        --mt-pixelSize: 9px; /* 像素大小 */
+        --mt-palette: auto; /* 配色 */
+        --mt-colorCount: 14; /* 颜色数量 */
+        --mt-gapWidth: 1px; /* 缝隙宽度 */
+        --mt-contrast: 1.2; /* 对比度 */
+        --mt-motion: scan; /* 动效 */
+        --mt-motionSpeed: 1; /* 动效速度 */
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-bg);
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <script>
+      /* 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。 */
+      const CONFIG = {
+        photo: '/samples/sample-2.webp', // 图片
+      };
+
+      const BG_COLOR = '#0c0e14';
+      let THUMB_SCALE = 1;
+      /* @mt:thumb-start */
+      if (window.__MT_ENV === 'thumb') {
+        THUMB_SCALE = 1.65;
+      }
+      /* @mt:thumb-end */
+
+      const canvas = document.getElementById('c');
+      const ctx = canvas.getContext('2d');
+      const sampleCanvas = document.createElement('canvas');
+      const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+      const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      let reducedMotion = reducedQuery.matches;
+
+      let W = 0;
+      let H = 0;
+      let dpr = 1;
+      let cols = 0;
+      let rows = 0;
+      let cellStep = 9;
+      let rawCells = null;
+      let quantRgb = null;
+      let quantKey = '';
+
+      let sourceImg = null;
+      let usingFallback = false;
+      let fallbackNotice = '';
+      let imageReady = false;
+      let rafId = 0;
+
+      // 内部依赖：无
+      function hash2(x, y, seed = 0) {
+        let h = (seed | 0) ^ 0x2545f491;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        h = ((h ^ (h >>> 16)) + (x | 0)) | 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        h = ((h ^ (h >>> 16)) + (y | 0)) | 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+      }
+
+      // 内部依赖：无
+      const PALETTES = {
+        gameboy: [
+          [15, 56, 15],
+          [48, 98, 48],
+          [139, 172, 15],
+          [155, 188, 15],
+        ],
+        pico8: [
+          [0, 0, 0],
+          [29, 43, 83],
+          [126, 37, 83],
+          [0, 135, 81],
+          [171, 82, 54],
+          [95, 87, 79],
+          [194, 195, 199],
+          [255, 241, 232],
+          [255, 0, 77],
+          [255, 163, 0],
+          [255, 236, 39],
+          [0, 228, 54],
+          [41, 173, 255],
+          [131, 118, 156],
+          [255, 119, 168],
+          [255, 204, 170],
+        ],
+        gray6: [
+          [12, 14, 18],
+          [56, 60, 68],
+          [104, 110, 120],
+          [156, 162, 172],
+          [208, 212, 220],
+          [248, 250, 252],
+        ],
+      };
+
+      // 内部依赖：无
+      function nearestColor(palette, r, g, b) {
+        let best = palette.length > 0 ? 0 : -1;
+        let bestD = Infinity;
+        for (let i = 0; i < palette.length; i++) {
+          const c = palette[i];
+          const dr = r - c[0];
+          const dg = g - c[1];
+          const db = b - c[2];
+          const d = dr * dr + dg * dg + db * db;
+          if (d < bestD) {
+            bestD = d;
+            best = i;
+          }
+        }
+        return best;
+      }
+
+      // 内部依赖：无
+      function quantizeMedianCut(rgba, w, h, n) {
+        const limit = n >= 1 ? Math.floor(n) : 1;
+        const total = w * h;
+        const keys = new Uint32Array(total);
+        let m = 0;
+        for (let i = 0, p = 0; i < total; i++, p += 4) {
+          if (rgba[p + 3] >= 128) keys[m++] = (rgba[p] << 16) | (rgba[p + 1] << 8) | rgba[p + 2];
+        }
+        if (m === 0) return [[0, 0, 0]];
+        const sorted = keys.subarray(0, m).sort();
+        const cr = new Uint8Array(m);
+        const cg = new Uint8Array(m);
+        const cb = new Uint8Array(m);
+        const cw = new Float64Array(m);
+        let d = 0;
+        for (let i = 0; i < m; ) {
+          const key = sorted[i];
+          let j = i + 1;
+          while (j < m && sorted[j] === key) j++;
+          cr[d] = key >>> 16;
+          cg[d] = (key >>> 8) & 255;
+          cb[d] = key & 255;
+          cw[d] = j - i;
+          d++;
+          i = j;
+        }
+        const byLuma = (a, b) =>
+          299 * (a[0] - b[0]) + 587 * (a[1] - b[1]) + 114 * (a[2] - b[2]) ||
+          a[0] - b[0] ||
+          a[1] - b[1] ||
+          a[2] - b[2];
+        if (d <= limit) {
+          const exact = [];
+          for (let i = 0; i < d; i++) exact.push([cr[i], cg[i], cb[i]]);
+          return exact.sort(byLuma);
+        }
+        const idx = new Uint32Array(d);
+        for (let i = 0; i < d; i++) idx[i] = i;
+        const tmp = new Uint32Array(d);
+        const makeBox = (s, e) => {
+          let wt = 0;
+          let sr = 0;
+          let sg = 0;
+          let sb = 0;
+          let sq = 0;
+          let r0 = 255;
+          let r1 = 0;
+          let g0 = 255;
+          let g1 = 0;
+          let b0 = 255;
+          let b1 = 0;
+          for (let i = s; i < e; i++) {
+            const c = idx[i];
+            const k = cw[c];
+            const r = cr[c];
+            const g = cg[c];
+            const b = cb[c];
+            wt += k;
+            sr += k * r;
+            sg += k * g;
+            sb += k * b;
+            sq += k * (r * r + g * g + b * b);
+            if (r < r0) r0 = r;
+            if (r > r1) r1 = r;
+            if (g < g0) g0 = g;
+            if (g > g1) g1 = g;
+            if (b < b0) b0 = b;
+            if (b > b1) b1 = b;
+          }
+          const spanR = r1 - r0;
+          const spanG = g1 - g0;
+          const spanB = b1 - b0;
+          return {
+            s,
+            e,
+            wt,
+            mean: [sr / wt, sg / wt, sb / wt],
+            axis: spanR >= spanG && spanR >= spanB ? 0 : spanG >= spanB ? 1 : 2,
+            sse: sq - (sr * sr + sg * sg + sb * sb) / wt,
+          };
+        };
+        const boxes = [makeBox(0, d)];
+        const cnt = new Uint32Array(256);
+        const wsum = new Float64Array(256);
+        while (boxes.length < limit) {
+          let bi = -1;
+          for (let i = 0; i < boxes.length; i++) {
+            const bx = boxes[i];
+            if (bx.e - bx.s > 1 && (bi < 0 || bx.sse > boxes[bi].sse)) bi = i;
+          }
+          if (bi < 0) break;
+          const { s, e, wt, axis } = boxes[bi];
+          const ch = axis === 0 ? cr : axis === 1 ? cg : cb;
+          cnt.fill(0);
+          wsum.fill(0);
+          for (let i = s; i < e; i++) {
+            const v = ch[idx[i]];
+            cnt[v]++;
+            wsum[v] += cw[idx[i]];
+          }
+          for (let v = 0, pos = s; v < 256; v++) {
+            const c = cnt[v];
+            cnt[v] = pos;
+            pos += c;
+          }
+          for (let i = s; i < e; i++) {
+            const c = idx[i];
+            tmp[cnt[ch[c]]++] = c;
+          }
+          idx.set(tmp.subarray(s, e), s);
+          let lo = 0;
+          while (wsum[lo] === 0) lo++;
+          let hi = 255;
+          while (wsum[hi] === 0) hi--;
+          let cut = lo;
+          for (let v = lo, acc = 0; v < hi; v++) {
+            acc += wsum[v];
+            cut = v;
+            if (acc * 2 >= wt) break;
+          }
+          let mid = s;
+          while (ch[idx[mid]] <= cut) mid++;
+          boxes[bi] = makeBox(s, mid);
+          boxes.push(makeBox(mid, e));
+        }
+        return boxes.map((bx) => bx.mean.map(Math.round)).sort(byLuma);
+      }
+
+      const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+
+      function readCssVars() {
+        const s = getComputedStyle(document.documentElement);
+        const num = (k, fb) => {
+          const v = parseFloat(s.getPropertyValue(k));
+          return Number.isFinite(v) ? v : fb;
+        };
+        const str = (k, fb) => s.getPropertyValue(k).trim() || fb;
+        return {
+          pixelSize: clamp(num('--mt-pixelSize', 9), 4, 48),
+          palette: str('--mt-palette', 'auto'),
+          colorCount: Math.round(clamp(num('--mt-colorCount', 14), 4, 32)),
+          gapWidth: clamp(num('--mt-gapWidth', 1), 0, 8),
+          contrast: clamp(num('--mt-contrast', 1.2), 0.4, 2.5),
+          motion: str('--mt-motion', 'scan'),
+          motionSpeed: clamp(num('--mt-motionSpeed', 1), 0.2, 4),
+        };
+      }
+
+      let params = readCssVars();
+
+      function buildFallbackCanvas() {
+        const fc = document.createElement('canvas');
+        fc.width = 640;
+        fc.height = 420;
+        const fctx = fc.getContext('2d');
+        const sky = fctx.createLinearGradient(0, 0, 0, 270);
+        sky.addColorStop(0, '#101d3b');
+        sky.addColorStop(0.55, '#2b558c');
+        sky.addColorStop(1, '#f0a668');
+        fctx.fillStyle = sky;
+        fctx.fillRect(0, 0, 640, 420);
+
+        fctx.fillStyle = '#fff3cf';
+        fctx.beginPath();
+        fctx.arc(462, 118, 54, 0, Math.PI * 2);
+        fctx.fill();
+
+        fctx.fillStyle = '#294066';
+        fctx.beginPath();
+        fctx.moveTo(0, 295);
+        fctx.lineTo(155, 165);
+        fctx.lineTo(315, 275);
+        fctx.lineTo(485, 148);
+        fctx.lineTo(640, 272);
+        fctx.lineTo(640, 420);
+        fctx.lineTo(0, 420);
+        fctx.closePath();
+        fctx.fill();
+
+        fctx.fillStyle = '#152338';
+        fctx.beginPath();
+        fctx.moveTo(0, 330);
+        fctx.lineTo(215, 224);
+        fctx.lineTo(405, 322);
+        fctx.lineTo(560, 232);
+        fctx.lineTo(640, 292);
+        fctx.lineTo(640, 420);
+        fctx.lineTo(0, 420);
+        fctx.closePath();
+        fctx.fill();
+        return fc;
+      }
+
+      function isCrossOriginUrl(url) {
+        try {
+          const u = new URL(url, window.location.href);
+          return u.origin !== window.location.origin;
+        } catch {
+          return false;
+        }
+      }
+
+      function resolveNotice(kind) {
+        const isFile = window.location.protocol === 'file:';
+        if (kind === 'tainted') {
+          if (isFile) {
+            return '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。';
+          }
+          return '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。';
+        }
+        if (isFile) {
+          return '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。';
+        }
+        return '没找到图片，现在显示的是示意图。请检查代码里的图片路径。';
+      }
+
+      function drawFallbackNotice() {
+        if (!usingFallback || !fallbackNotice || THUMB_SCALE > 1) return;
+        ctx.save();
+        ctx.font = '12px system-ui, -apple-system, sans-serif';
+        const padX = 10;
+        const maxW = Math.max(160, W - 32);
+        const metrics = ctx.measureText(fallbackNotice);
+        const boxW = Math.min(maxW, metrics.width + padX * 2);
+        ctx.fillStyle = 'rgba(10, 12, 16, 0.76)';
+        ctx.fillRect(14, H - 36, boxW, 24);
+        ctx.fillStyle = 'rgba(236, 240, 248, 0.88)';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fallbackNotice, 14 + padX, H - 24, boxW - padX * 2);
+        ctx.restore();
+      }
+
+      function drawCover(targetCtx, src, dstW, dstH) {
+        const sw = src.naturalWidth || src.width || 1;
+        const sh = src.naturalHeight || src.height || 1;
+        const scale = Math.max(dstW / sw, dstH / sh);
+        const dw = sw * scale;
+        const dh = sh * scale;
+        const dx = (dstW - dw) * 0.5;
+        const dy = (dstH - dh) * 0.5;
+        targetCtx.clearRect(0, 0, dstW, dstH);
+        targetCtx.drawImage(src, dx, dy, dw, dh);
+      }
+
+      function rebuildGrid(force = false) {
+        if (!sourceImg || W <= 0 || H <= 0) return;
+        const nextStep = Math.max(4, Math.round(params.pixelSize * THUMB_SCALE));
+        const nextCols = Math.max(1, Math.ceil(W / nextStep));
+        const nextRows = Math.max(1, Math.ceil(H / nextStep));
+        if (!force && rawCells && nextStep === cellStep && nextCols === cols && nextRows === rows) {
+          return;
+        }
+        cellStep = nextStep;
+        cols = nextCols;
+        rows = nextRows;
+        sampleCanvas.width = cols;
+        sampleCanvas.height = rows;
+        sampleCtx.imageSmoothingEnabled = true;
+        drawCover(sampleCtx, sourceImg, cols, rows);
+
+        let data;
+        try {
+          data = sampleCtx.getImageData(0, 0, cols, rows).data;
+        } catch {
+          usingFallback = true;
+          fallbackNotice = resolveNotice('tainted');
+          sourceImg = buildFallbackCanvas();
+          drawCover(sampleCtx, sourceImg, cols, rows);
+          data = sampleCtx.getImageData(0, 0, cols, rows).data;
+        }
+        rawCells = new Uint8ClampedArray(data);
+        quantKey = '';
+      }
+
+      function ensureQuantized() {
+        if (!rawCells) return;
+        const key = `${cols}x${rows}|${params.palette}|${params.colorCount}|${params.contrast.toFixed(2)}`;
+        if (key === quantKey && quantRgb) return;
+        quantKey = key;
+
+        const total = cols * rows;
+        const boosted = new Uint8ClampedArray(total * 4);
+        const cFactor = params.contrast;
+        const satBoost = params.palette === 'gray' ? 0 : 1.24;
+
+        for (let i = 0, p = 0; i < total; i++, p += 4) {
+          const a = rawCells[p + 3];
+          if (a < 32) {
+            boosted[p + 3] = 0;
+            continue;
+          }
+          let r = (rawCells[p] / 255 - 0.5) * cFactor + 0.5;
+          let g = (rawCells[p + 1] / 255 - 0.5) * cFactor + 0.5;
+          let b = (rawCells[p + 2] / 255 - 0.5) * cFactor + 0.5;
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          r = clamp(lum + (r - lum) * satBoost, 0, 1);
+          g = clamp(lum + (g - lum) * satBoost, 0, 1);
+          b = clamp(lum + (b - lum) * satBoost, 0, 1);
+          boosted[p] = Math.round(r * 255);
+          boosted[p + 1] = Math.round(g * 255);
+          boosted[p + 2] = Math.round(b * 255);
+          boosted[p + 3] = 255;
+        }
+
+        let pal;
+        if (params.palette === 'pico8') pal = PALETTES.pico8;
+        else if (params.palette === 'gameboy') pal = PALETTES.gameboy;
+        else if (params.palette === 'gray') pal = PALETTES.gray6;
+        else pal = quantizeMedianCut(boosted, cols, rows, params.colorCount);
+
+        quantRgb = new Uint8Array(total * 4);
+        for (let i = 0, p = 0; i < total; i++, p += 4) {
+          if (boosted[p + 3] === 0) {
+            quantRgb[p + 3] = 0;
+            continue;
+          }
+          if (params.palette === 'gameboy') {
+            const lum = (0.299 * boosted[p] + 0.587 * boosted[p + 1] + 0.114 * boosted[p + 2]) / 255;
+            const gi = clamp(Math.floor(lum * 3.999), 0, 3);
+            const c = pal[gi];
+            quantRgb[p] = c[0];
+            quantRgb[p + 1] = c[1];
+            quantRgb[p + 2] = c[2];
+            quantRgb[p + 3] = 255;
+          } else {
+            const ci = nearestColor(pal, boosted[p], boosted[p + 1], boosted[p + 2]);
+            const c = pal[ci];
+            quantRgb[p] = c[0];
+            quantRgb[p + 1] = c[1];
+            quantRgb[p + 2] = c[2];
+            quantRgb[p + 3] = 255;
+          }
+        }
+      }
+
+      function isAnimated() {
+        return !reducedMotion && params.motion !== 'none';
+      }
+
+      function renderFrame(nowMs) {
+        ctx.fillStyle = BG_COLOR;
+        ctx.fillRect(0, 0, W, H);
+        if (!imageReady || !rawCells) return;
+
+        ensureQuantized();
+        if (!quantRgb) return;
+
+        const step = cellStep;
+        const gap = Math.min(step * 0.42, params.gapWidth * (THUMB_SCALE > 1 ? 1.2 : 1));
+        const box = Math.max(1, step - gap);
+        const pad = (step - box) * 0.5;
+        const t = (nowMs * 0.001) * params.motionSpeed;
+        const motion = reducedMotion ? 'none' : params.motion;
+
+        for (let row = 0; row < rows; row++) {
+          const y0 = row * step;
+          for (let col = 0; col < cols; col++) {
+            const idx = (row * cols + col) * 4;
+            if (quantRgb[idx + 3] === 0) continue;
+
+            let r = quantRgb[idx];
+            let g = quantRgb[idx + 1];
+            let b = quantRgb[idx + 2];
+            let dy = 0;
+
+            if (motion === 'scan') {
+              const diag = (col / Math.max(1, cols) + row / Math.max(1, rows)) * 0.5;
+              const band = (t * 0.34) % 1.4 - 0.2;
+              const dist = Math.abs(diag - band);
+              if (dist < 0.12) {
+                const lift = (1 - dist / 0.12) * 34;
+                r = clamp(r + lift, 0, 255);
+                g = clamp(g + lift, 0, 255);
+                b = clamp(b + lift, 0, 255);
+              }
+            } else if (motion === 'twinkle') {
+              const h = hash2(col, row, 13);
+              const s = Math.sin(t * (2.4 + h * 2.2) + h * 6.283);
+              if (s > 0.72) {
+                const lift = ((s - 0.72) / 0.28) * 42;
+                r = clamp(r + lift, 0, 255);
+                g = clamp(g + lift, 0, 255);
+                b = clamp(b + lift, 0, 255);
+              }
+            } else if (motion === 'wave') {
+              dy = Math.round(Math.sin(col * 0.24 - t * 2.6 + row * 0.08) * Math.max(1, step * 0.12));
+            }
+
+            ctx.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`;
+            ctx.fillRect(col * step + pad, y0 + pad + dy, box, box);
+          }
+        }
+
+        drawFallbackNotice();
+      }
+
+      let lastFrameTime = 0;
+      function loop(now) {
+        rafId = 0;
+        if (document.hidden) return;
+        if (now - lastFrameTime >= 32) {
+          lastFrameTime = now;
+          renderFrame(now);
+        }
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function scheduleRender(forceGrid = false) {
+        if (forceGrid && imageReady) rebuildGrid(true);
+        if (document.hidden) return;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        lastFrameTime = 0;
+        renderFrame(performance.now());
+        if (isAnimated()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = Math.max(1, window.innerWidth);
+        H = Math.max(1, window.innerHeight);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (imageReady) {
+          rebuildGrid(true);
+          scheduleRender(false);
+        } else {
+          ctx.fillStyle = BG_COLOR;
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
+
+      function loadImage(url) {
+        imageReady = false;
+        usingFallback = false;
+        fallbackNotice = '';
+        quantKey = '';
+        ctx.fillStyle = BG_COLOR;
+        ctx.fillRect(0, 0, W || window.innerWidth, H || window.innerHeight);
+
+        const img = new Image();
+        if (isCrossOriginUrl(url)) img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          sourceImg = img;
+          imageReady = true;
+          rebuildGrid(true);
+          scheduleRender(false);
+        };
+        img.onerror = () => {
+          usingFallback = true;
+          fallbackNotice = resolveNotice(isCrossOriginUrl(url) ? 'tainted' : 'missing');
+          sourceImg = buildFallbackCanvas();
+          imageReady = true;
+          rebuildGrid(true);
+          scheduleRender(false);
+        };
+        img.src = url;
+      }
+
+      const observer = new MutationObserver(() => {
+        const prev = params;
+        params = readCssVars();
+        const needGrid = prev.pixelSize !== params.pixelSize;
+        scheduleRender(needGrid);
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+
+      window.addEventListener('resize', resize);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else {
+          scheduleRender(false);
+        }
+      });
+      reducedQuery.addEventListener('change', (e) => {
+        reducedMotion = e.matches;
+        scheduleRender(false);
+      });
+
+      resize();
+      loadImage(CONFIG.photo);
+    </script>
+  </body>
+</html>

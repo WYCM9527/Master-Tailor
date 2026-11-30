@@ -1,0 +1,155 @@
+{
+  "slug": "brick-stud-image",
+  "name": "积木颗粒画",
+  "category": "ascii",
+  "sub": "block",
+  "summary": "图片变成一片片带圆形凸点的积木，颜色归到一套积木色里，像用小颗粒拼出来的画",
+  "tags": ["积木", "乐高风", "颗粒", "拼图", "复古"],
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的积木颗粒风格一类效果",
+    "license": "未使用其代码"
+  },
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "target": "config",
+      "type": "image",
+      "default": "/samples/sample-8.webp"
+    },
+    {
+      "key": "studSize",
+      "label": "颗粒大小",
+      "target": "css",
+      "type": "range",
+      "default": 14,
+      "min": 8,
+      "max": 32,
+      "step": 1,
+      "unit": "px"
+    },
+    {
+      "key": "colorCount",
+      "label": "颜色数量",
+      "target": "css",
+      "type": "range",
+      "default": 16,
+      "min": 4,
+      "max": 32,
+      "step": 1
+    },
+    {
+      "key": "studHighlight",
+      "label": "凸点高光",
+      "target": "css",
+      "type": "range",
+      "default": 0.7,
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    },
+    {
+      "key": "gapWidth",
+      "label": "缝隙宽度",
+      "target": "css",
+      "type": "range",
+      "default": 1.5,
+      "min": 0,
+      "max": 4,
+      "step": 0.5,
+      "unit": "px"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "target": "css",
+      "type": "range",
+      "default": 1.15,
+      "min": 0.6,
+      "max": 2,
+      "step": 0.05,
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "target": "css",
+      "type": "select",
+      "default": "scan",
+      "help": "系统开了「减少动态效果」时保持静止",
+      "options": [
+        { "label": "静止", "value": "none" },
+        { "label": "进场逐块搭起", "value": "intro" },
+        { "label": "波浪", "value": "wave" },
+        { "label": "扫光", "value": "scan" }
+      ]
+    },
+    {
+      "key": "motionSpeed",
+      "label": "动效速度",
+      "target": "css",
+      "type": "range",
+      "default": 1,
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    {
+      "id": "default",
+      "name": "标准颗粒",
+      "values": {
+        "studSize": 14,
+        "colorCount": 16,
+        "studHighlight": 0.7,
+        "gapWidth": 1.5,
+        "contrast": 1.15,
+        "motion": "scan",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "jumbo",
+      "name": "大颗粒",
+      "values": {
+        "studSize": 22,
+        "colorCount": 14,
+        "studHighlight": 0.8,
+        "gapWidth": 1.5,
+        "contrast": 1.2,
+        "motion": "intro",
+        "motionSpeed": 1.1
+      }
+    },
+    {
+      "id": "fine-puzzle",
+      "name": "细密拼图",
+      "values": {
+        "studSize": 9,
+        "colorCount": 24,
+        "studHighlight": 0.6,
+        "gapWidth": 0.5,
+        "contrast": 1.15,
+        "motion": "wave",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "poster-few",
+      "name": "少色海报",
+      "values": {
+        "studSize": 15,
+        "colorCount": 6,
+        "studHighlight": 0.75,
+        "gapWidth": 1,
+        "contrast": 1.3,
+        "motion": "none",
+        "motionSpeed": 1
+      }
+    }
+  ],
+  "thumb": { "mode": "live" }
+}

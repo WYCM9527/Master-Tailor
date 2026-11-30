@@ -1,0 +1,170 @@
+{
+  "slug": "led-matrix-image",
+  "name": "LED 灯珠屏",
+  "category": "ascii",
+  "sub": "block",
+  "summary": "把图片显示在一块灯珠屏上：每格一颗会发光的灯，暗处熄灭沉进黑色面板",
+  "tags": ["LED", "点阵屏", "霓虹", "灯牌", "子像素"],
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 LED Matrix 风格一类效果",
+    "license": "未使用其代码"
+  },
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "target": "config",
+      "type": "image",
+      "default": "/samples/sample-5.webp"
+    },
+    {
+      "key": "pitch",
+      "label": "灯珠间距",
+      "target": "css",
+      "type": "range",
+      "default": 11,
+      "min": 6,
+      "max": 26,
+      "step": 1,
+      "unit": "px"
+    },
+    {
+      "key": "bulbStyle",
+      "label": "灯珠样式",
+      "target": "css",
+      "type": "select",
+      "default": "dot",
+      "options": [
+        { "label": "圆点", "value": "dot" },
+        { "label": "方形灯珠", "value": "smd" },
+        { "label": "灯泡", "value": "bulb" }
+      ]
+    },
+    {
+      "key": "colorMode",
+      "label": "上色方式",
+      "target": "css",
+      "type": "select",
+      "default": "mono",
+      "options": [
+        { "label": "单色", "value": "mono" },
+        { "label": "原图颜色", "value": "source" },
+        { "label": "红绿蓝子像素", "value": "rgb" }
+      ]
+    },
+    {
+      "key": "monoColor",
+      "label": "单色颜色",
+      "target": "css",
+      "type": "color",
+      "default": "#ffaa22",
+      "help": "「上色方式」选「单色」时生效"
+    },
+    {
+      "key": "glow",
+      "label": "光晕",
+      "target": "css",
+      "type": "range",
+      "default": 0.55,
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "target": "css",
+      "type": "range",
+      "default": 1.25,
+      "min": 0.6,
+      "max": 2.2,
+      "step": 0.05,
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "target": "css",
+      "type": "select",
+      "default": "twinkle",
+      "help": "系统开了「减少动态效果」时保持静止",
+      "options": [
+        { "label": "静止", "value": "none" },
+        { "label": "闪烁", "value": "twinkle" },
+        { "label": "逐行刷新", "value": "refresh" },
+        { "label": "交替亮灭", "value": "alternate" }
+      ]
+    },
+    {
+      "key": "motionSpeed",
+      "label": "动效速度",
+      "target": "css",
+      "type": "range",
+      "default": 1,
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    {
+      "id": "default",
+      "name": "琥珀点阵",
+      "values": {
+        "pitch": 11,
+        "bulbStyle": "dot",
+        "colorMode": "mono",
+        "monoColor": "#ffaa22",
+        "glow": 0.55,
+        "contrast": 1.25,
+        "motion": "twinkle",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "full-color",
+      "name": "全彩大屏",
+      "values": {
+        "pitch": 10,
+        "bulbStyle": "smd",
+        "colorMode": "source",
+        "monoColor": "#ffaa22",
+        "glow": 0.5,
+        "contrast": 1.2,
+        "motion": "refresh",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "subpixel",
+      "name": "子像素屏",
+      "values": {
+        "pitch": 14,
+        "bulbStyle": "smd",
+        "colorMode": "rgb",
+        "monoColor": "#ffaa22",
+        "glow": 0.45,
+        "contrast": 1.25,
+        "motion": "refresh",
+        "motionSpeed": 0.9
+      }
+    },
+    {
+      "id": "red-bulb",
+      "name": "红色灯泡牌",
+      "values": {
+        "pitch": 15,
+        "bulbStyle": "bulb",
+        "colorMode": "mono",
+        "monoColor": "#ff3b2f",
+        "glow": 0.7,
+        "contrast": 1.35,
+        "motion": "alternate",
+        "motionSpeed": 1
+      }
+    }
+  ],
+  "thumb": { "mode": "live" }
+}

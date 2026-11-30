@@ -1,0 +1,153 @@
+{
+  "slug": "hex-mosaic-image",
+  "name": "蜂巢马赛克画",
+  "category": "ascii",
+  "sub": "block",
+  "summary": "图片拼成六边形的蜂巢格，每格一个颜色，格与格之间留一道细缝",
+  "tags": ["蜂巢", "六边形", "马赛克", "几何"],
+  "source": {
+    "kind": "visual-inspiration",
+    "name": "ASCII Magic 的 Hex Mosaic 风格一类效果",
+    "license": "未使用其代码"
+  },
+  "params": [
+    {
+      "key": "photo",
+      "label": "图片",
+      "target": "config",
+      "type": "image",
+      "default": "/samples/sample-3.webp"
+    },
+    {
+      "key": "hexSize",
+      "label": "蜂巢大小",
+      "target": "css",
+      "type": "range",
+      "default": 11,
+      "min": 5,
+      "max": 28,
+      "step": 1,
+      "unit": "px"
+    },
+    {
+      "key": "orientation",
+      "label": "朝向",
+      "target": "css",
+      "type": "select",
+      "default": "pointy",
+      "options": [
+        { "label": "尖角朝上", "value": "pointy" },
+        { "label": "平边朝上", "value": "flat" }
+      ]
+    },
+    {
+      "key": "gapWidth",
+      "label": "缝隙宽度",
+      "target": "css",
+      "type": "range",
+      "default": 1.5,
+      "min": 0,
+      "max": 6,
+      "step": 0.5,
+      "unit": "px"
+    },
+    {
+      "key": "gapColor",
+      "label": "缝隙颜色",
+      "target": "css",
+      "type": "color",
+      "default": "#14161c",
+      "help": "缝隙宽度大于 0 时可见"
+    },
+    {
+      "key": "contrast",
+      "label": "对比度",
+      "target": "css",
+      "type": "range",
+      "default": 1.15,
+      "min": 0.6,
+      "max": 2,
+      "step": 0.05,
+      "help": "拉高后明暗更分明"
+    },
+    {
+      "key": "motion",
+      "label": "动效",
+      "target": "css",
+      "type": "select",
+      "default": "wave",
+      "help": "系统开了「减少动态效果」时保持静止",
+      "options": [
+        { "label": "静止", "value": "none" },
+        { "label": "波浪", "value": "wave" },
+        { "label": "涟漪", "value": "ripple" }
+      ]
+    },
+    {
+      "key": "motionSpeed",
+      "label": "动效速度",
+      "target": "css",
+      "type": "range",
+      "default": 1,
+      "min": 0.3,
+      "max": 2.5,
+      "step": 0.1,
+      "help": "「动效」选「静止」时不起作用"
+    }
+  ],
+  "presets": [
+    {
+      "id": "default",
+      "name": "深缝蜂巢",
+      "values": {
+        "hexSize": 11,
+        "orientation": "pointy",
+        "gapWidth": 1.5,
+        "gapColor": "#14161c",
+        "contrast": 1.15,
+        "motion": "wave",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "flat-large",
+      "name": "平边大格",
+      "values": {
+        "hexSize": 18,
+        "orientation": "flat",
+        "gapWidth": 2,
+        "gapColor": "#101218",
+        "contrast": 1.2,
+        "motion": "ripple",
+        "motionSpeed": 0.9
+      }
+    },
+    {
+      "id": "white-seam",
+      "name": "白缝蜂巢",
+      "values": {
+        "hexSize": 12,
+        "orientation": "pointy",
+        "gapWidth": 1.5,
+        "gapColor": "#ece9e1",
+        "contrast": 1.15,
+        "motion": "wave",
+        "motionSpeed": 1
+      }
+    },
+    {
+      "id": "seamless-fine",
+      "name": "无缝细格",
+      "values": {
+        "hexSize": 7,
+        "orientation": "pointy",
+        "gapWidth": 0,
+        "gapColor": "#14161c",
+        "contrast": 1.2,
+        "motion": "none",
+        "motionSpeed": 1
+      }
+    }
+  ],
+  "thumb": { "mode": "live" }
+}
