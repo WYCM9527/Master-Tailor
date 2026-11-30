@@ -6,14 +6,19 @@ import * as kernels from '../scripts/templates/ascii-kernels.js';
 import {
   PALETTES,
   bayerMatrix,
+  blurScalarField,
+  delaunayTriangulate,
   ditherToPalette,
   hash2,
   hexCenters,
+  marchingContours,
   mulberry32,
   nearestColor,
   quantizeMedianCut,
   rgbToCmyk,
   rotatedGrid,
+  sobelField,
+  sortPixelSpans,
   stipplePoints,
 } from '../scripts/templates/ascii-kernels.js';
 import type { DitherAlgo, PaletteLike, Rgb } from '../scripts/templates/ascii-kernels.js';
@@ -125,6 +130,28 @@ function coverageGap(centers: Float32Array, w: number, h: number): number {
     }
   }
   return Math.sqrt(worst);
+}
+
+/** 以 (cx, cy) 为心、标准差 sigma 的高斯凸起，峰值 1 */
+function gaussBump(w: number, h: number, cx: number, cy: number, sigma: number): Float32Array {
+  const f = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      f[y * w + x] = Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * sigma * sigma));
+    }
+  }
+  return f;
+}
+
+/** 可复现的伪随机点集，交错坐标落在 [0, w) × [0, h) */
+function randomPoints(n: number, w: number, h: number, seed: number): Float32Array {
+  const rand = mulberry32(seed);
+  const pts = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    pts[i * 2] = rand() * w;
+    pts[i * 2 + 1] = rand() * h;
+  }
+  return pts;
 }
 
 /** 网格中心的通用检查：无重复、最小间距等于格距、无空洞、四边外都有外延点 */
@@ -651,19 +678,612 @@ describe('rotatedGrid / hexCenters', () => {
   });
 });
 
+describe('blurScalarField', () => {
+  it('radius = 0 原值拷贝成新数组；同输入两次逐字节相同，不改写入参', () => {
+    const w = 37;
+    const h = 23;
+    const rand = mulberry32(31);
+    const field = Float32Array.from({ length: w * h }, () => rand());
+    const copy = field.slice();
+    const same = blurScalarField(field, w, h, 0);
+    expect(same).toBeInstanceOf(Float32Array);
+    expect(same).not.toBe(field);
+    expect(same).toEqual(field);
+    for (const radius of [0.4, 2.5, 6]) {
+      const out = blurScalarField(field, w, h, radius);
+      expect(out.length).toBe(w * h);
+      expect(blurScalarField(field, w, h, radius)).toEqual(out);
+    }
+    expect(field).toEqual(copy);
+  });
+
+  it('常数场平滑后各点不变，随机场的结果落在原值域内（含小数与超大半径）', () => {
+    const w = 30;
+    const h = 20;
+    const flat = new Float32Array(w * h).fill(0.37);
+    const rand = mulberry32(5);
+    const noisy = Float32Array.from({ length: w * h }, () => rand());
+    for (const radius of [0.3, 1, 2.5, 7.75, 100]) {
+      const out = blurScalarField(flat, w, h, radius);
+      expect(out.every((v) => Math.abs(v - 0.37) < 1e-6)).toBe(true);
+      const sm = blurScalarField(noisy, w, h, radius);
+      expect(sm.every((v) => v >= 0 && v <= 1)).toBe(true);
+    }
+  });
+
+  it('中心单点脉冲：总和守恒、从中心向外单调不增、上下左右对称', () => {
+    const w = 41;
+    const h = 41;
+    const c = 20;
+    const impulse = new Float32Array(w * h);
+    impulse[c * w + c] = 1;
+    for (const radius of [0.6, 1, 2, 3.7]) {
+      const out = blurScalarField(impulse, w, h, radius);
+      const sum = out.reduce((s, v) => s + v, 0);
+      expect(Math.abs(sum - 1), `radius ${radius}`).toBeLessThan(1e-4);
+      let monotone = true;
+      let symmetric = true;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const v = out[y * w + x];
+          if (x !== c) monotone &&= v <= out[y * w + x - Math.sign(x - c)];
+          if (y !== c) monotone &&= v <= out[(y - Math.sign(y - c)) * w + x];
+          symmetric &&= v === out[y * w + (2 * c - x)] && v === out[(2 * c - y) * w + x];
+        }
+      }
+      expect(monotone, `radius ${radius}`).toBe(true);
+      expect(symmetric, `radius ${radius}`).toBe(true);
+      expect(out[c * w + c]).toBeGreaterThan(out[c * w + c + 1]);
+    }
+  });
+
+  it('边界按坐标钳位：线性斜坡内部保持不变，最左列被钳位的 0 拉高', () => {
+    const w = 40;
+    const h = 5;
+    const ramp = Float32Array.from({ length: w * h }, (_, i) => i % w);
+    const out = blurScalarField(ramp, w, h, 2);
+    for (let x = 7; x <= w - 8; x++) expect(Math.abs(out[2 * w + x] - x)).toBeLessThan(1e-4);
+    expect(out[2 * w]).toBeGreaterThan(0);
+    expect(out[2 * w]).toBeLessThan(1);
+    expect(out[3 * w - 1]).toBeLessThan(w - 1);
+  });
+
+  it('w、h 不是正数或 radius 为负 / NaN 抛 RangeError', () => {
+    const field = new Float32Array(16);
+    expect(() => blurScalarField(field, 0, 4, 1)).toThrow(RangeError);
+    expect(() => blurScalarField(field, 4, -1, 1)).toThrow(RangeError);
+    expect(() => blurScalarField(field, 4, 4, -0.1)).toThrow(RangeError);
+    expect(() => blurScalarField(field, 4, 4, NaN)).toThrow(RangeError);
+  });
+});
+
+describe('sobelField', () => {
+  it('常数场 mag 与切向量全 0；同输入两次相同，不改写入参；w、h 非正返回空数组', () => {
+    const w = 24;
+    const h = 16;
+    const flat = new Float32Array(w * h).fill(0.6);
+    const copy = flat.slice();
+    const res = sobelField(flat, w, h);
+    for (const key of ['mag', 'tx', 'ty'] as const) {
+      expect(res[key]).toBeInstanceOf(Float32Array);
+      expect(res[key].length).toBe(w * h);
+      expect(res[key].every((v) => v === 0)).toBe(true);
+    }
+    const bump = gaussBump(w, h, 11.3, 7.8, 4);
+    expect(sobelField(bump, w, h)).toEqual(sobelField(bump, w, h));
+    expect(flat).toEqual(copy);
+    expect(sobelField(flat, 0, h).mag).toHaveLength(0);
+  });
+
+  it('左暗右亮的水平渐变：内部 mag > 0，切向量竖直（|ty| > 0.99、|tx| < 0.01）', () => {
+    const w = 32;
+    const h = 16;
+    const ramp = Float32Array.from({ length: w * h }, (_, i) => (i % w) / (w - 1));
+    const { mag, tx, ty } = sobelField(ramp, w, h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x;
+        expect(mag[i]).toBeGreaterThan(0);
+        expect(mag[i]).toBeCloseTo(2 / (w - 1), 6);
+        expect(Math.abs(ty[i])).toBeGreaterThan(0.99);
+        expect(Math.abs(tx[i])).toBeLessThan(0.01);
+      }
+    }
+  });
+
+  it('0..1 阶跃边缘 mag ≥ 0.5，斜向阶跃也不超过 1', () => {
+    const w = 20;
+    const h = 12;
+    const step = Float32Array.from({ length: w * h }, (_, i) => (i % w < w / 2 ? 0 : 1));
+    const { mag } = sobelField(step, w, h);
+    for (let y = 0; y < h; y++) {
+      expect(mag[y * w + w / 2 - 1]).toBeGreaterThanOrEqual(0.5);
+      expect(mag[y * w + w / 2]).toBeGreaterThanOrEqual(0.5);
+      expect(mag[y * w + 2]).toBe(0);
+    }
+    const diag = Float32Array.from({ length: w * h }, (_, i) =>
+      (i % w) + Math.floor(i / w) > 14 ? 1 : 0,
+    );
+    const d = sobelField(diag, w, h).mag;
+    expect(d.every((v) => v >= 0 && v <= 1)).toBe(true);
+    expect(Math.max(...d)).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it('圆形亮斑边界：切向量为单位长度，与圆心径向近乎垂直', () => {
+    const w = 64;
+    const h = 64;
+    const c = 31.5;
+    const disk = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        disk[y * w + x] = 1 / (1 + Math.exp((Math.hypot(x - c, y - c) - 16) / 1.5));
+      }
+    }
+    const { mag, tx, ty } = sobelField(disk, w, h);
+    let edge = 0;
+    let worst = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (mag[i] < 0.05) continue;
+        edge++;
+        expect(Math.abs(Math.hypot(tx[i], ty[i]) - 1)).toBeLessThan(1e-5);
+        const r = Math.hypot(x - c, y - c);
+        worst = Math.max(worst, Math.abs((tx[i] * (x - c) + ty[i] * (y - c)) / r));
+      }
+    }
+    expect(edge).toBeGreaterThan(200);
+    expect(worst).toBeLessThan(0.05);
+  });
+});
+
+describe('marchingContours', () => {
+  /** 端点键 "x,y" → 出现次数；相邻格的交点逐位相同，闭合曲线上每个端点恰好出现两次 */
+  function endpointDegrees(segs: Float32Array): Map<string, number> {
+    const deg = new Map<string, number>();
+    for (let k = 0; k < segs.length; k += 2) {
+      const key = `${segs[k]},${segs[k + 1]}`;
+      deg.set(key, (deg.get(key) ?? 0) + 1);
+    }
+    return deg;
+  }
+
+  /** 线段经共享端点连成的分量个数 */
+  function components(segs: Float32Array): number {
+    const parent = Array.from({ length: segs.length / 4 }, (_, i) => i);
+    const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    const owner = new Map<string, number>();
+    for (let k = 0; k < segs.length; k += 2) {
+      const key = `${segs[k]},${segs[k + 1]}`;
+      const s = k >> 2;
+      const o = owner.get(key);
+      if (o === undefined) owner.set(key, s);
+      else parent[find(s)] = find(o);
+    }
+    return parent.filter((_, i) => find(i) === i).length;
+  }
+
+  /** 坐标落在 [0, w-1] × [0, h-1]、无 NaN、长度为 4 的倍数、没有两端重合的线段 */
+  function expectSegments(segs: Float32Array, w: number, h: number) {
+    expect(segs).toBeInstanceOf(Float32Array);
+    expect(segs.length % 4).toBe(0);
+    let ok = true;
+    for (let k = 0; k < segs.length; k += 2) {
+      ok &&= segs[k] >= 0 && segs[k] <= w - 1 && segs[k + 1] >= 0 && segs[k + 1] <= h - 1;
+    }
+    for (let k = 0; k < segs.length; k += 4) {
+      ok &&= segs[k] !== segs[k + 2] || segs[k + 1] !== segs[k + 3];
+    }
+    expect(ok).toBe(true);
+  }
+
+  it('中心高斯凸起：每层一条闭合曲线，半径与解析值一致；确定且不改写入参', () => {
+    const w = 64;
+    const h = 48;
+    const sigma = 9;
+    const field = gaussBump(w, h, 31.5, 23.5, sigma);
+    const copy = field.slice();
+    const levels = [0.2, 0.4, 0.6, 0.8];
+    const res = marchingContours(field, w, h, levels);
+    expect(res).toHaveLength(levels.length);
+    expect(marchingContours(field, w, h, levels)).toEqual(res);
+    expect(field).toEqual(copy);
+    expect(levels).toEqual([0.2, 0.4, 0.6, 0.8]);
+    res.forEach((segs, k) => {
+      expectSegments(segs, w, h);
+      expect(segs.length).toBeGreaterThan(0);
+      expect([...endpointDegrees(segs).values()].every((d) => d === 2)).toBe(true);
+      expect(components(segs)).toBe(1);
+      const radius = sigma * Math.sqrt(-2 * Math.log(levels[k]));
+      for (let i = 0; i < segs.length; i += 2) {
+        expect(Math.abs(Math.hypot(segs[i] - 31.5, segs[i + 1] - 23.5) - radius)).toBeLessThan(0.1);
+      }
+    });
+  });
+
+  it('阈值超出极值返回空 Float32Array；w、h 小于 2 时返回等长的空数组', () => {
+    const w = 20;
+    const h = 10;
+    const field = gaussBump(w, h, 9, 4, 3);
+    const max = Math.max(...field);
+    const min = Math.min(...field);
+    const res = marchingContours(field, w, h, [max + 0.01, min - 0.01, NaN]);
+    expect(res).toHaveLength(3);
+    for (const segs of res) {
+      expect(segs).toBeInstanceOf(Float32Array);
+      expect(segs).toHaveLength(0);
+    }
+    expect(marchingContours(field, w, h, [])).toEqual([]);
+    for (const [ww, hh] of [
+      [5, 1],
+      [1, 5],
+      [0, 0],
+    ]) {
+      const tiny = marchingContours(new Float32Array(5), ww, hh, Float64Array.of(0.5, 0.2));
+      expect(tiny).toHaveLength(2);
+      expect(tiny.every((s) => s instanceof Float32Array && s.length === 0)).toBe(true);
+    }
+  });
+
+  it('鞍点按四角均值消歧：均值算高时两个高角连通，否则两个高角各自围起', () => {
+    // 左上、右下为 1：均值 0.5，阈值 0.5 时均值算高，切掉两个低角
+    expect(marchingContours([1, 0, 0, 1], 2, 2, [0.5])[0]).toEqual(
+      Float32Array.of(0.5, 0, 1, 0.5, 0.5, 1, 0, 0.5),
+    );
+    expect(marchingContours([1, 0, 0, 1], 2, 2, [0.6])[0]).toEqual(
+      Float32Array.of(0, 0.4, 0.4, 0, 1, 0.6, 0.6, 1),
+    );
+    // 右上、左下为 1
+    expect(marchingContours([0, 1, 1, 0], 2, 2, [0.5])[0]).toEqual(
+      Float32Array.of(0, 0.5, 0.5, 0, 1, 0.5, 0.5, 1),
+    );
+    expect(marchingContours([0, 1, 1, 0], 2, 2, [0.6])[0]).toEqual(
+      Float32Array.of(0.6, 0, 1, 0.4, 0.4, 1, 0, 0.6),
+    );
+  });
+
+  it('棋盘格全是鞍点：不越界、不交叉，内部端点恰好接两条线段，只在边框上断开', () => {
+    const w = 7;
+    const h = 5;
+    const board = Float32Array.from({ length: w * h }, (_, i) => ((i % w) + Math.floor(i / w)) % 2);
+    for (const lv of [0.3, 0.5, 0.7]) {
+      const [segs] = marchingContours(board, w, h, [lv]);
+      expectSegments(segs, w, h);
+      expect(segs.length / 4).toBe((w - 1) * (h - 1) * 2);
+      for (const [key, d] of endpointDegrees(segs)) {
+        const [x, y] = key.split(',').map(Number);
+        const inner = x > 0 && x < w - 1 && y > 0 && y < h - 1;
+        expect(d, `${lv} @ ${key}`).toBe(inner ? 2 : 1);
+      }
+    }
+  });
+
+  it('性能：240×135 标量场提取 20 层单次 ≤ 25ms', () => {
+    const w = 240;
+    const h = 135;
+    const field = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        field[y * w + x] =
+          0.5 + 0.25 * Math.sin(x * 0.07) * Math.cos(y * 0.09) + 0.2 * Math.sin((x + y) * 0.031);
+      }
+    }
+    const levels = Array.from({ length: 20 }, (_, i) => 0.1 + i * 0.04);
+    marchingContours(field, w, h, levels);
+    const t0 = performance.now();
+    const res = marchingContours(field, w, h, levels);
+    const ms = performance.now() - t0;
+    expect(ms, `耗时 ${ms.toFixed(1)}ms`).toBeLessThanOrEqual(25);
+    expect(res.every((segs) => segs.length > 0)).toBe(true);
+  });
+});
+
+describe('delaunayTriangulate', () => {
+  /** 交错坐标的凸包面积（单调链） */
+  function hullArea(pts: ArrayLike<number>): number {
+    const n = pts.length / 2;
+    const order = Array.from({ length: n }, (_, i) => i).sort(
+      (a, b) => pts[a * 2] - pts[b * 2] || pts[a * 2 + 1] - pts[b * 2 + 1],
+    );
+    const turn = (o: number, a: number, b: number) =>
+      (pts[a * 2] - pts[o * 2]) * (pts[b * 2 + 1] - pts[o * 2 + 1]) -
+      (pts[a * 2 + 1] - pts[o * 2 + 1]) * (pts[b * 2] - pts[o * 2]);
+    const chain = (list: number[]) => {
+      const out: number[] = [];
+      for (const i of list) {
+        while (out.length >= 2 && turn(out[out.length - 2], out[out.length - 1], i) <= 0) out.pop();
+        out.push(i);
+      }
+      return out.slice(0, -1);
+    };
+    const hull = [...chain(order), ...chain([...order].reverse())];
+    let sum = 0;
+    hull.forEach((i, k) => {
+      const j = hull[(k + 1) % hull.length];
+      sum += pts[i * 2] * pts[j * 2 + 1] - pts[j * 2] * pts[i * 2 + 1];
+    });
+    return sum / 2;
+  }
+
+  /** 逐个三角形检查：下标合法、有向面积 > 0、有向边不重复（无重叠）；返回面积和 */
+  function expectMesh(pts: ArrayLike<number>, tri: Uint32Array): number {
+    expect(tri).toBeInstanceOf(Uint32Array);
+    expect(tri.length % 3).toBe(0);
+    const n = Math.floor(pts.length / 2);
+    const edges = new Set<number>();
+    let area = 0;
+    let ok = true;
+    for (let t = 0; t < tri.length; t += 3) {
+      const [i0, i1, i2] = [tri[t], tri[t + 1], tri[t + 2]];
+      ok &&= i0 < n && i1 < n && i2 < n;
+      const [x0, y0, x1, y1, x2, y2] = [
+        i0 * 2,
+        i0 * 2 + 1,
+        i1 * 2,
+        i1 * 2 + 1,
+        i2 * 2,
+        i2 * 2 + 1,
+      ].map((k) => pts[k]);
+      const a = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+      ok &&= a > 0;
+      area += a / 2;
+      for (const [u, v] of [
+        [i0, i1],
+        [i1, i2],
+        [i2, i0],
+      ]) {
+        ok &&= !edges.has(u * n + v);
+        edges.add(u * n + v);
+      }
+    }
+    expect(ok).toBe(true);
+    return area;
+  }
+
+  /** 空外接圆：points 里不在三角形上的点到外接圆心的距离平方 ≥ r²·(1 - 1e-5) */
+  function expectEmptyCircles(pts: ArrayLike<number>, tri: Uint32Array, only?: Set<number>) {
+    const n = Math.floor(pts.length / 2);
+    let worst = 0;
+    for (let t = 0; t < tri.length; t += 3) {
+      const [a, b, c] = [tri[t], tri[t + 1], tri[t + 2]];
+      const ax = pts[a * 2];
+      const ay = pts[a * 2 + 1];
+      const bx = pts[b * 2] - ax;
+      const by = pts[b * 2 + 1] - ay;
+      const cx = pts[c * 2] - ax;
+      const cy = pts[c * 2 + 1] - ay;
+      const d = 2 * (bx * cy - by * cx);
+      const ux = (cy * (bx * bx + by * by) - by * (cx * cx + cy * cy)) / d;
+      const uy = (bx * (cx * cx + cy * cy) - cx * (bx * bx + by * by)) / d;
+      const r2 = ux * ux + uy * uy;
+      for (let j = 0; j < n; j++) {
+        if (j === a || j === b || j === c || (only && !only.has(j))) continue;
+        const dx = pts[j * 2] - ax - ux;
+        const dy = pts[j * 2 + 1] - ay - uy;
+        worst = Math.max(worst, 1 - (dx * dx + dy * dy) / r2);
+      }
+    }
+    expect(worst).toBeLessThanOrEqual(1e-5);
+  }
+
+  it('少于 3 个有效点、全部共线或全部重合时返回空 Uint32Array', () => {
+    for (const pts of [
+      [],
+      [1, 2, 3, 4],
+      [0, 0, 1, 0, 0],
+      [0, 0, 1, 1, 2, 2, 3, 3],
+      [0, 5, 2, 5, 7, 5, 9, 5],
+      [4, 0, 4, 3, 4, -8],
+      [3, 3, 3, 3, 3, 3, 3, 3],
+      [0, 0, NaN, 1, 1, 0],
+    ]) {
+      const tri = delaunayTriangulate(pts);
+      expect(tri, JSON.stringify(pts)).toBeInstanceOf(Uint32Array);
+      expect(tri, JSON.stringify(pts)).toHaveLength(0);
+    }
+  });
+
+  it('正方形 4 角剖分为 2 个三角形、面积和等于正方形；非有限坐标的点被跳过', () => {
+    const square = Float32Array.of(0, 0, 10, 0, 10, 10, 0, 10);
+    const tri = delaunayTriangulate(square);
+    expect(tri).toHaveLength(6);
+    expect(expectMesh(square, tri)).toBe(100);
+    expect(new Set(tri)).toEqual(new Set([0, 1, 2, 3]));
+    const holes = [0, 0, NaN, NaN, 10, 0, 10, 10, Infinity, 3, 0, 10];
+    const t2 = delaunayTriangulate(holes);
+    expect(t2).toHaveLength(6);
+    expect(expectMesh(holes, t2)).toBe(100);
+    expect(new Set(t2)).toEqual(new Set([0, 2, 3, 5]));
+  });
+
+  it('伪随机 800 点：全部逆时针、空外接圆、无重叠且恰好铺满凸包；确定且不改写入参', () => {
+    const pts = randomPoints(800, 400, 300, 2024);
+    const copy = pts.slice();
+    const tri = delaunayTriangulate(pts);
+    expect(delaunayTriangulate(pts)).toEqual(tri);
+    expect(pts).toEqual(copy);
+    expect(tri.length / 3).toBeGreaterThan(1500);
+    const area = expectMesh(pts, tri);
+    expect(Math.abs(area - hullArea(pts)) / area).toBeLessThan(1e-9);
+    expectEmptyCircles(pts, tri);
+    expect(new Set(tri).size).toBe(800);
+  });
+
+  it('含重合与极近点的正交网格：稳健去重，无零面积三角形，仍铺满凸包', () => {
+    const coords: number[] = [];
+    for (let y = 0; y <= 10; y++) for (let x = 0; x <= 14; x++) coords.push(x * 10, y * 10);
+    const grid = coords.length / 2;
+    // 20 个原样重复点、2 个与网格点相距 1e-6 且排序在后的极近点（应被合并），
+    // 以及一对相距 1e-3 的近点（都应保留）
+    for (let i = 0; i < 20; i++) coords.push(coords[i * 6], coords[i * 6 + 1]);
+    coords.push(50 + 1e-6, 50, 50, 50 + 1e-6, 33.3, 44.4, 33.3 + 1e-3, 44.4);
+    const tri = delaunayTriangulate(coords);
+    expect(expectMesh(coords, tri)).toBeCloseTo(14000, 6);
+    const used = new Set(tri);
+    for (let i = grid; i < grid + 22; i++) expect(used.has(i), `重复点 ${i}`).toBe(false);
+    expect(used.has(grid + 22) && used.has(grid + 23)).toBe(true);
+    expect(used.size).toBe(grid + 2);
+    expectEmptyCircles(coords, tri, used);
+  });
+
+  it('性能：伪随机 800 点与 1600 点单次各 ≤ 60ms', () => {
+    for (const n of [800, 1600]) {
+      const pts = randomPoints(n, 640, 360, n);
+      delaunayTriangulate(pts);
+      const t0 = performance.now();
+      const tri = delaunayTriangulate(pts);
+      const ms = performance.now() - t0;
+      expect(ms, `${n} 点耗时 ${ms.toFixed(1)}ms`).toBeLessThanOrEqual(60);
+      expect(tri.length / 3).toBeGreaterThan(n * 1.8);
+    }
+  });
+});
+
+describe('sortPixelSpans', () => {
+  /** 与内核相同的感知亮度 */
+  const lumaAt = (img: ArrayLike<number>, i: number) =>
+    (0.2126 * img[i * 4] + 0.7152 * img[i * 4 + 1] + 0.0722 * img[i * 4 + 2]) / 255;
+
+  /** 下标为 idx 的像素的 RGBA 键，排序后可比多重集 */
+  const keysOf = (img: ArrayLike<number>, idx: number[]) =>
+    idx
+      .map(
+        (i) =>
+          img[i * 4] * 16777216 + img[i * 4 + 1] * 65536 + img[i * 4 + 2] * 256 + img[i * 4 + 3],
+      )
+      .sort((a, b) => a - b);
+
+  /** 第 line 条扫描线上像素的下标，vertical 为真时是第 line 列 */
+  const lineOf = (w: number, h: number, vertical: boolean, line: number) =>
+    vertical
+      ? Array.from({ length: h }, (_, y) => y * w + line)
+      : Array.from({ length: w }, (_, x) => line * w + x);
+
+  /** 按灰度依次排开的一行（或一列）不透明像素 */
+  function grayLine(values: number[], vertical: boolean) {
+    const img = new Uint8ClampedArray(values.length * 4);
+    values.forEach((v, i) => img.set([v, v, v, 255], i * 4));
+    return { img, w: vertical ? 1 : values.length, h: vertical ? values.length : 1 };
+  }
+
+  const grays = (img: Uint8ClampedArray) =>
+    Array.from({ length: img.length / 4 }, (_, i) => img[i * 4]);
+
+  it('coverage = 0 逐字节等于原图；同参数两次相同，返回新数组且不改写入参', () => {
+    const img = noiseImage(48, 32, 13);
+    const copy = img.slice();
+    const same = sortPixelSpans(img, 48, 32, { coverage: 0 });
+    expect(same).toBeInstanceOf(Uint8ClampedArray);
+    expect(same).not.toBe(img);
+    expect(same).toEqual(img);
+    for (const opts of [{}, { vertical: false, coverage: 0.9, maxSpanRatio: 0.2, phase: 3.7 }]) {
+      const out = sortPixelSpans(img, 48, 32, opts);
+      expect(out.length).toBe(img.length);
+      expect(sortPixelSpans(img, 48, 32, opts)).toEqual(out);
+    }
+    expect(img).toEqual(copy);
+    expect(sortPixelSpans(Uint8Array.from(img), 48, 32, { coverage: 0 })).toEqual(img);
+  });
+
+  it('coverage = 1、maxSpanRatio = 1：整列 / 整行亮度单调不减，颜色多重集与原图完全相同', () => {
+    const w = 48;
+    const h = 32;
+    const img = noiseImage(w, h, 29).map((v, i) => (i % 4 === 3 ? 255 : v));
+    const all = Array.from({ length: w * h }, (_, i) => i);
+    for (const vertical of [true, false]) {
+      const out = sortPixelSpans(img, w, h, { vertical, coverage: 1, maxSpanRatio: 1 });
+      expect(keysOf(out, all)).toEqual(keysOf(img, all));
+      for (let line = 0; line < (vertical ? w : h); line++) {
+        const idx = lineOf(w, h, vertical, line);
+        expect(keysOf(out, idx)).toEqual(keysOf(img, idx));
+        const l = idx.map((i) => lumaAt(out, i));
+        expect(l.every((v, k) => k === 0 || v >= l[k - 1])).toBe(true);
+      }
+    }
+  });
+
+  it('alpha < 128 的像素原位保留，把扫描线切成互不干扰的段', () => {
+    const w = 40;
+    const h = 30;
+    const img = noiseImage(w, h, 41);
+    for (const vertical of [true, false]) {
+      const out = sortPixelSpans(img, w, h, { vertical, coverage: 1, maxSpanRatio: 1 });
+      for (let line = 0; line < (vertical ? w : h); line++) {
+        const idx = lineOf(w, h, vertical, line);
+        let run: number[] = [];
+        for (const i of [...idx, -1]) {
+          if (i >= 0 && img[i * 4 + 3] >= 128) {
+            run.push(i);
+            continue;
+          }
+          if (i >= 0)
+            expect(Array.from(out.subarray(i * 4, i * 4 + 4))).toEqual(
+              Array.from(img.subarray(i * 4, i * 4 + 4)),
+            );
+          expect(keysOf(out, run)).toEqual(keysOf(img, run));
+          const l = run.map((j) => lumaAt(out, j));
+          expect(l.every((v, k) => k === 0 || v >= l[k - 1])).toBe(true);
+          run = [];
+        }
+      }
+    }
+  });
+
+  it('只有亮度 ≥ 1 - coverage 的像素参与排序，其余原位不动', () => {
+    const { img, w, h } = grayLine([200, 30, 220, 180, 10, 150, 140], false);
+    const out = sortPixelSpans(img, w, h, { vertical: false, coverage: 0.5 });
+    expect(grays(out)).toEqual([200, 30, 180, 220, 10, 140, 150]);
+  });
+
+  it('超长段按 (段内序号 + offset) 每满 maxSpan 切一刀，phase 取正小数部分，不超长的段整段排序', () => {
+    const values = Array.from({ length: 20 }, (_, i) => 250 - i * 10);
+    const pick = (order: number[]) => order.map((i) => values[i]);
+    // maxSpan = round(20 × 0.25) = 5；phase 小数部分 0.5 → offset 2，切点在段内序号 3、8、13、18。
+    // 相位只用二进制能精确表示的小数：0.4 经正模 ((0.4 % 1) + 1) % 1 后略小于 0.4，会落到 offset 1
+    const shifted = pick([2, 1, 0, 7, 6, 5, 4, 3, 12, 11, 10, 9, 8, 17, 16, 15, 14, 13, 19, 18]);
+    const plain = pick([4, 3, 2, 1, 0, 9, 8, 7, 6, 5, 14, 13, 12, 11, 10, 19, 18, 17, 16, 15]);
+    for (const vertical of [true, false]) {
+      const { img, w, h } = grayLine(values, vertical);
+      const run = (opts: { maxSpanRatio: number; phase?: number }) =>
+        grays(sortPixelSpans(img, w, h, { vertical, coverage: 1, ...opts }));
+      expect(run({ maxSpanRatio: 0.25 })).toEqual(plain);
+      for (const phase of [0.5, 1.5, -0.5, 7.5]) {
+        expect(run({ maxSpanRatio: 0.25, phase }), `phase ${phase}`).toEqual(shifted);
+      }
+      expect(run({ maxSpanRatio: 1, phase: 0.5 })).toEqual([...values].reverse());
+    }
+  });
+
+  it('性能：320×180 单次 ≤ 25ms', () => {
+    const img = noiseImage(320, 180, 7);
+    for (const opts of [{}, { vertical: false, coverage: 1, maxSpanRatio: 1, phase: 0.3 }]) {
+      sortPixelSpans(img, 320, 180, opts);
+      const t0 = performance.now();
+      sortPixelSpans(img, 320, 180, opts);
+      const ms = performance.now() - t0;
+      expect(ms, `${JSON.stringify(opts)} 耗时 ${ms.toFixed(1)}ms`).toBeLessThanOrEqual(25);
+    }
+  });
+});
+
 describe('内联契约', () => {
   const source = readFileSync(kernelsFile, 'utf8');
   const EXPORTS = [
     'PALETTES',
     'bayerMatrix',
+    'blurScalarField',
+    'delaunayTriangulate',
     'ditherToPalette',
     'hash2',
     'hexCenters',
+    'marchingContours',
     'mulberry32',
     'nearestColor',
     'quantizeMedianCut',
     'rgbToCmyk',
     'rotatedGrid',
+    'sobelField',
+    'sortPixelSpans',
     'stipplePoints',
   ];
 
@@ -712,6 +1332,8 @@ describe('内联契约', () => {
     };
     const img = noiseImage(40, 30, 9);
     const ink = Float32Array.from({ length: 40 * 30 }, (_, i) => (i % 40) / 39);
+    const bump = gaussBump(40, 30, 18.4, 13.7, 7);
+    const cloud = randomPoints(150, 40, 30, 12);
     const recipes: Record<string, (k: typeof kernels) => unknown> = {
       mulberry32: (k) => Array.from({ length: 8 }, k.mulberry32(7)),
       hash2: (k) => [k.hash2(1, 2, 3), k.hash2(-5, 9), k.hash2(1e6, -1e6, -7)],
@@ -731,6 +1353,22 @@ describe('内联契约', () => {
       rgbToCmyk: (k) => [k.rgbToCmyk(12, 200, 99), k.rgbToCmyk(0, 0, 0)],
       rotatedGrid: (k) => k.rotatedGrid(50, 30, 5, 22.5),
       hexCenters: (k) => [k.hexCenters(50, 30, 4), k.hexCenters(50, 30, 4, false)],
+      blurScalarField: (k) => [
+        k.blurScalarField(ink, 40, 30, 0),
+        k.blurScalarField(bump, 40, 30, 2.5),
+      ],
+      sobelField: (k) => k.sobelField(bump, 40, 30),
+      marchingContours: (k) => k.marchingContours(bump, 40, 30, [0.2, 0.5, 0.8]),
+      delaunayTriangulate: (k) => k.delaunayTriangulate(cloud),
+      sortPixelSpans: (k) => [
+        k.sortPixelSpans(img, 40, 30),
+        k.sortPixelSpans(img, 40, 30, {
+          vertical: false,
+          coverage: 0.8,
+          maxSpanRatio: 0.3,
+          phase: 1.7,
+        }),
+      ],
     };
     expect(Object.keys(recipes).sort()).toEqual([...EXPORTS].sort());
     for (const name of EXPORTS) {

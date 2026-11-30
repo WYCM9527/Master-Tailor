@@ -1,0 +1,835 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>波普漫画</title>
+    <style>
+      :root {
+        /* ===== 可调参数（由裁缝大师写入当前值，也可手动修改） ===== */
+        --mt-bg: #fbf6ea; /* 舞台页面底色 */
+        --mt-style: comic; /* 风格：comic 彩色美漫 / warhol 波普四格 / sketch 钢笔线稿 */
+        --mt-edgeWidth: 1.4; /* 勾线粗细 */
+        --mt-tones: 4; /* 色块层数 */
+        --mt-halftone: 0.55; /* 阴影网点 */
+        --mt-ink: #14141b; /* 勾线颜色 */
+        --mt-paper: #fbf6ea; /* 纸张颜色 */
+        --mt-contrast: 1.25; /* 对比度 */
+        --mt-motion: dotPulse; /* 动效：none 静止 / tremor 手绘微颤 / dotPulse 网点呼吸 / reveal 进场分镜揭幕 */
+        --mt-speed: 1; /* 动效速度 */
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-paper);
+      }
+
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      .mt-tip {
+        position: fixed;
+        left: 14px;
+        bottom: 12px;
+        z-index: 2;
+        max-width: calc(100vw - 28px);
+        padding: 4px 10px;
+        border-radius: 4px;
+        background: rgba(10, 10, 15, 0.74);
+        color: rgba(255, 255, 255, 0.88);
+        font:
+          12px/1.5 -apple-system,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        pointer-events: none;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        canvas {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="mtCanvas" role="img" aria-label="波普漫画图片重绘画面"></canvas>
+    <div id="mtTip" class="mt-tip" hidden></div>
+    <script>
+      // 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。
+      const CONFIG = {
+        photo: '/samples/sample-6.webp', // 图片
+      };
+
+      (function () {
+        const canvas = document.getElementById('mtCanvas');
+        const ctx = canvas.getContext('2d');
+        const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+        let reduceMotion = motionQuery.matches;
+
+        let thumbScale = 1;
+        /* @mt:thumb-start */
+        if (window.__MT_ENV && window.__MT_ENV.thumb) {
+          thumbScale = 1.65;
+        }
+        /* @mt:thumb-end */
+
+        // ===== 读不到图片时的内置示意图与提示（不需要提示小字可整段删掉 showFallbackTip） =====
+        const tipEl = document.getElementById('mtTip');
+        const FALLBACK_TEXT = {
+          fileMissing:
+            '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。',
+          fileBlocked:
+            '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。',
+          webMissing: '没找到图片，现在显示的是示意图。请检查代码里的图片路径。',
+          webBlocked:
+            '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
+        };
+        function showFallbackTip(kind) {
+          if (!tipEl) return;
+          tipEl.textContent = FALLBACK_TEXT[kind] || '';
+          tipEl.hidden = !tipEl.textContent;
+        }
+        function buildDemoScene() {
+          const c = document.createElement('canvas');
+          const w = 640;
+          const h = 480;
+          c.width = w;
+          c.height = h;
+          const g = c.getContext('2d');
+          const sky = g.createLinearGradient(0, 0, 0, h * 0.68);
+          sky.addColorStop(0, '#0d1b3e');
+          sky.addColorStop(0.52, '#2d4678');
+          sky.addColorStop(1, '#f0a36a');
+          g.fillStyle = sky;
+          g.fillRect(0, 0, w, h);
+          const glow = g.createRadialGradient(w * 0.7, h * 0.25, 12, w * 0.7, h * 0.25, 120);
+          glow.addColorStop(0, 'rgba(255, 248, 220, 1)');
+          glow.addColorStop(0.35, 'rgba(255, 224, 168, 0.55)');
+          glow.addColorStop(1, 'rgba(255, 200, 140, 0)');
+          g.fillStyle = glow;
+          g.fillRect(0, 0, w, h);
+          g.fillStyle = '#fff9e2';
+          g.beginPath();
+          g.arc(w * 0.7, h * 0.25, 34, 0, Math.PI * 2);
+          g.fill();
+          const ridges = [
+            {
+              fill: '#3c4d7a',
+              pts: [
+                [0, 0.56],
+                [0.18, 0.42],
+                [0.36, 0.52],
+                [0.58, 0.34],
+                [0.82, 0.49],
+                [1, 0.41],
+              ],
+            },
+            {
+              fill: '#233054',
+              pts: [
+                [0, 0.64],
+                [0.24, 0.48],
+                [0.46, 0.6],
+                [0.72, 0.46],
+                [0.9, 0.57],
+                [1, 0.53],
+              ],
+            },
+            {
+              fill: '#12192e',
+              pts: [
+                [0, 0.7],
+                [0.15, 0.6],
+                [0.35, 0.68],
+                [0.54, 0.58],
+                [0.78, 0.67],
+                [1, 0.61],
+              ],
+            },
+          ];
+          for (const layer of ridges) {
+            g.fillStyle = layer.fill;
+            g.beginPath();
+            g.moveTo(0, h * 0.72);
+            for (const p of layer.pts) g.lineTo(p[0] * w, p[1] * h);
+            g.lineTo(w, h * 0.72);
+            g.closePath();
+            g.fill();
+          }
+          const lake = g.createLinearGradient(0, h * 0.68, 0, h);
+          lake.addColorStop(0, '#364b74');
+          lake.addColorStop(0.5, '#1b2847');
+          lake.addColorStop(1, '#0b1020');
+          g.fillStyle = lake;
+          g.fillRect(0, h * 0.68, w, h * 0.32);
+          g.fillStyle = 'rgba(255, 232, 182, 0.72)';
+          for (let i = 0; i < 14; i++) {
+            const y = h * (0.7 + i * 0.02);
+            const rw = Math.max(10, 68 - i * 3.8 + (i % 3) * 9);
+            g.fillRect(w * 0.7 - rw / 2, y, rw, 2.5);
+          }
+          g.fillStyle = '#090d18';
+          g.beginPath();
+          g.moveTo(0, h);
+          g.lineTo(0, h * 0.75);
+          g.lineTo(w * 0.28, h * 0.84);
+          g.lineTo(w * 0.36, h);
+          g.closePath();
+          g.fill();
+          for (const tx of [0.09, 0.17, 0.23]) {
+            const baseY = h * 0.83;
+            const th = tx === 0.17 ? 96 : 68;
+            g.beginPath();
+            g.moveTo(w * tx, baseY - th);
+            g.lineTo(w * tx - th * 0.28, baseY);
+            g.lineTo(w * tx + th * 0.28, baseY);
+            g.closePath();
+            g.fill();
+          }
+          return c;
+        }
+
+        // ===== 纯算法内核（来自 ascii-kernels.js） =====
+        // 内部依赖：无
+        function blurScalarField(field, w, h, radius) {
+          if (!(w > 0) || !(h > 0)) throw new RangeError('blurScalarField 的 w、h 必须是正数');
+          if (!(radius >= 0)) throw new RangeError('blurScalarField 的 radius 不能为负');
+          const total = w * h;
+          const out = new Float32Array(total);
+          if (radius === 0) {
+            for (let i = 0; i < total; i++) out[i] = field[i];
+            return out;
+          }
+          const r = Math.ceil(radius * 3);
+          const kern = new Float64Array(r * 2 + 1);
+          let sum = 0;
+          for (let t = 0; t <= r * 2; t++) {
+            kern[t] = Math.exp(-((t - r) * (t - r)) / (2 * radius * radius));
+            sum += kern[t];
+          }
+          const cum = new Float64Array(r * 2 + 1);
+          for (let t = 0, acc = 0; t <= r * 2; t++) {
+            kern[t] /= sum;
+            acc += kern[t];
+            cum[t] = acc;
+          }
+          const pass = (src, dst, start, step, n) => {
+            for (let x = 0; x < n; x++) {
+              const lo = x > r ? x - r : 0;
+              const hi = x + r < n - 1 ? x + r : n - 1;
+              let acc = 0;
+              for (let j = lo; j <= hi; j++) acc += kern[j - x + r] * src[start + j * step];
+              if (x < r) acc += cum[r - x - 1] * src[start];
+              if (x + r >= n) acc += cum[x + r - n] * src[start + (n - 1) * step];
+              dst[start + x * step] = acc;
+            }
+          };
+          const a = new Float64Array(total);
+          const b = new Float64Array(total);
+          for (let i = 0; i < total; i++) a[i] = field[i];
+          for (let y = 0; y < h; y++) pass(a, b, y * w, 1, w);
+          for (let x = 0; x < w; x++) pass(b, a, x, w, h);
+          for (let i = 0; i < total; i++) out[i] = a[i];
+          return out;
+        }
+
+        // 内部依赖：无
+        function sobelField(luma, w, h) {
+          const total = w > 0 && h > 0 ? w * h : 0;
+          const mag = new Float32Array(total);
+          const tx = new Float32Array(total);
+          const ty = new Float32Array(total);
+          if (total === 0) return { mag, tx, ty };
+          for (let y = 0; y < h; y++) {
+            const r0 = (y > 0 ? y - 1 : 0) * w;
+            const r1 = y * w;
+            const r2 = (y < h - 1 ? y + 1 : h - 1) * w;
+            for (let x = 0; x < w; x++) {
+              const xl = x > 0 ? x - 1 : 0;
+              const xr = x < w - 1 ? x + 1 : w - 1;
+              const nw = luma[r0 + xl];
+              const nn = luma[r0 + x];
+              const ne = luma[r0 + xr];
+              const ww = luma[r1 + xl];
+              const ee = luma[r1 + xr];
+              const sw = luma[r2 + xl];
+              const ss = luma[r2 + x];
+              const se = luma[r2 + xr];
+              const gx = ne + 2 * ee + se - (nw + 2 * ww + sw);
+              const gy = sw + 2 * ss + se - (nw + 2 * nn + ne);
+              const len = Math.sqrt(gx * gx + gy * gy);
+              const i = r1 + x;
+              mag[i] = Math.min(1, len / 4);
+              if (len >= 1e-6) {
+                tx[i] = -gy / len;
+                ty[i] = gx / len;
+              }
+            }
+          }
+          return { mag, tx, ty };
+        }
+
+        // 波普四宫格丝网撞色色板：每格 [背景亮底, 亮面色, 中间撞色, 深阴影色]
+        const WARHOL_QUADS = [
+          [
+            [255, 226, 59],
+            [255, 92, 168],
+            [0, 194, 209],
+            [36, 22, 84],
+          ],
+          [
+            [46, 224, 182],
+            [255, 238, 88],
+            [255, 94, 62],
+            [28, 33, 92],
+          ],
+          [
+            [255, 114, 159],
+            [115, 240, 110],
+            [49, 120, 246],
+            [38, 17, 52],
+          ],
+          [
+            [126, 92, 255],
+            [255, 212, 59],
+            [255, 62, 118],
+            [17, 29, 58],
+          ],
+        ];
+
+        function clamp01(v) {
+          return v < 0 ? 0 : v > 1 ? 1 : v;
+        }
+        function smoothstep(t) {
+          const u = clamp01(t);
+          return u * u * (3 - 2 * u);
+        }
+        function parseHex(hex) {
+          const s = (hex || '#000000').trim().replace('#', '');
+          const n = parseInt(s.length === 3 ? s[0] + s[0] + s[1] + s[1] + s[2] + s[2] : s, 16);
+          if (Number.isNaN(n)) return [0, 0, 0];
+          return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        }
+        function relLum(rgb) {
+          return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+        }
+
+        // ===== 参数状态（CSS 变量即时热更新） =====
+        const state = {
+          style: 'comic',
+          edgeWidth: 1.4,
+          tones: 4,
+          halftone: 0.55,
+          ink: '#14141b',
+          inkRgb: [20, 20, 27],
+          paper: '#fbf6ea',
+          paperRgb: [251, 246, 234],
+          contrast: 1.25,
+          motion: 'dotPulse',
+          speed: 1,
+        };
+
+        function readCssVars() {
+          const cs = getComputedStyle(document.documentElement);
+          const num = (k, fb) => {
+            const v = parseFloat(cs.getPropertyValue(k));
+            return Number.isFinite(v) ? v : fb;
+          };
+          const str = (k, fb) => cs.getPropertyValue(k).trim() || fb;
+          state.style = str('--mt-style', 'comic');
+          state.edgeWidth = Math.max(0.3, num('--mt-edgeWidth', 1.4));
+          state.tones = Math.max(2, Math.min(8, Math.round(num('--mt-tones', 4))));
+          state.halftone = clamp01(num('--mt-halftone', 0.55));
+          state.ink = str('--mt-ink', '#14141b');
+          state.inkRgb = parseHex(state.ink);
+          state.paper = str('--mt-paper', '#fbf6ea');
+          state.paperRgb = parseHex(state.paper);
+          state.contrast = num('--mt-contrast', 1.25);
+          state.motion = str('--mt-motion', 'dotPulse');
+          state.speed = num('--mt-speed', 1);
+        }
+
+        // ===== 视口与分层离屏缓存 =====
+        let W = 0;
+        let H = 0;
+        let dpr = 1;
+        let sourceDrawable = null;
+        let srcW = 0;
+        let srcH = 0;
+        let pw = 0;
+        let ph = 0;
+        let srcRgba = null;
+        let srcAlpha = null;
+        let smoothLum = null;
+        let edgeMag = null;
+
+        let colorLayer = null;
+        let inkLayer = null;
+        let cacheKey = '';
+
+        const offCanvas = document.createElement('canvas');
+        const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+        function resizeViewport() {
+          W = Math.max(1, window.innerWidth);
+          H = Math.max(1, window.innerHeight);
+          dpr = Math.min(2, window.devicePixelRatio || 1);
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function drawCover(targetCtx, tw, th) {
+          const s = Math.max(tw / srcW, th / srcH);
+          const dw = srcW * s;
+          const dh = srcH * s;
+          targetCtx.clearRect(0, 0, tw, th);
+          targetCtx.drawImage(sourceDrawable, (tw - dw) / 2, (th - dh) / 2, dw, dh);
+        }
+
+        function resample() {
+          if (!sourceDrawable || W < 1 || H < 1) return false;
+          const step = Math.max(2, Math.round(2 * thumbScale));
+          pw = Math.max(32, Math.ceil(W / step));
+          ph = Math.max(24, Math.ceil(H / step));
+
+          offCanvas.width = pw;
+          offCanvas.height = ph;
+          drawCover(offCtx, pw, ph);
+
+          let data;
+          try {
+            data = offCtx.getImageData(0, 0, pw, ph).data;
+          } catch {
+            return false;
+          }
+
+          const total = pw * ph;
+          srcRgba = new Uint8ClampedArray(data);
+          srcAlpha = new Uint8Array(total);
+          const rawL = new Float32Array(total);
+          for (let i = 0; i < total; i++) {
+            const o = i * 4;
+            srcAlpha[i] = data[o + 3] >= 64 ? 1 : 0;
+            rawL[i] = (0.2126 * data[o] + 0.7152 * data[o + 1] + 0.0722 * data[o + 2]) / 255;
+          }
+          // 先微平滑去噪，使色块边缘与浓墨轮廓干净利落
+          smoothLum = blurScalarField(rawL, pw, ph, 0.85);
+          edgeMag = sobelField(smoothLum, pw, ph).mag;
+          cacheKey = '';
+          return true;
+        }
+
+        function shouldInvertForPositive() {
+          return relLum(state.inkRgb) < relLum(state.paperRgb) ? false : true;
+        }
+
+        // 重建色块层与浓墨勾线层（只在非动画参数变动时运行）
+        function ensureComicLayers() {
+          const invert = shouldInvertForPositive();
+          const key = [
+            pw,
+            ph,
+            state.style,
+            state.edgeWidth.toFixed(2),
+            state.tones,
+            state.ink,
+            state.paper,
+            state.contrast.toFixed(3),
+          ].join('|');
+          if (key === cacheKey && colorLayer && inkLayer) return invert;
+
+          cacheKey = key;
+          colorLayer = document.createElement('canvas');
+          inkLayer = document.createElement('canvas');
+          colorLayer.width = pw;
+          colorLayer.height = ph;
+          inkLayer.width = pw;
+          inkLayer.height = ph;
+
+          const cg = colorLayer.getContext('2d');
+          const ig = inkLayer.getContext('2d');
+          const cImg = cg.createImageData(pw, ph);
+          const iImg = ig.createImageData(pw, ph);
+          const cOut = cImg.data;
+          const iOut = iImg.data;
+
+          const pr = state.paperRgb[0];
+          const pg = state.paperRgb[1];
+          const pb = state.paperRgb[2];
+          const ir = state.inkRgb[0];
+          const igr = state.inkRgb[1];
+          const ib = state.inkRgb[2];
+          const tones = state.tones;
+          const contrast = state.contrast;
+          // 勾线阈值随 edgeWidth 自适应收放：值越大轮廓越浓粗饱满
+          const edgeCut = Math.max(0.055, 0.25 - state.edgeWidth * 0.058);
+          const edgeSoft = Math.max(0.04, 0.085 * state.edgeWidth);
+
+          if (state.style === 'warhol') {
+            // 波普四宫格：2×2 象限各自采样整张原图，映射四套高饱和丝网撞色
+            const qw = Math.max(1, Math.floor(pw / 2));
+            const qh = Math.max(1, Math.floor(ph / 2));
+            for (let y = 0; y < ph; y++) {
+              const qy = y >= qh ? 1 : 0;
+              const sy = Math.min(ph - 1, (y - qy * qh) * 2);
+              for (let x = 0; x < pw; x++) {
+                const qx = x >= qw ? 1 : 0;
+                const sx = Math.min(pw - 1, (x - qx * qw) * 2);
+                const sIdx = sy * pw + sx;
+                const dstO = (y * pw + x) * 4;
+                if (!srcAlpha[sIdx]) continue;
+
+                const pal = WARHOL_QUADS[qy * 2 + qx];
+                const L = clamp01((smoothLum[sIdx] - 0.5) * contrast + 0.5);
+                const band = Math.min(tones - 1, Math.floor(L * tones));
+                const u = tones > 1 ? band / (tones - 1) : 1;
+                // 从 [深阴影色 -> 中间撞色 -> 亮面色 -> 背景亮底] 插值量化取色
+                let rgb;
+                if (u > 0.78) rgb = pal[0];
+                else if (u > 0.48) rgb = pal[1];
+                else if (u > 0.2) rgb = pal[2];
+                else rgb = pal[3];
+
+                cOut[dstO] = rgb[0];
+                cOut[dstO + 1] = rgb[1];
+                cOut[dstO + 2] = rgb[2];
+                cOut[dstO + 3] = 255;
+
+                const em = edgeMag[sIdx];
+                const ea = clamp01((em - edgeCut) / edgeSoft);
+                // 极暗块直接压上丝网黑墨块，极具安迪·沃霍尔丝网版画冲击力
+                const deepInk = L < 0.18 ? 0.85 : 0;
+                const alpha = Math.max(ea, deepInk);
+                if (alpha > 0.01) {
+                  iOut[dstO] = ir;
+                  iOut[dstO + 1] = igr;
+                  iOut[dstO + 2] = ib;
+                  iOut[dstO + 3] = Math.round(alpha * 255);
+                }
+              }
+            }
+          } else {
+            for (let i = 0; i < pw * ph; i++) {
+              if (!srcAlpha[i]) continue;
+              const o = i * 4;
+              let L = clamp01((smoothLum[i] - 0.5) * contrast + 0.5);
+              const tone = invert ? 1 - L : L;
+
+              if (state.style === 'sketch') {
+                // 钢笔线稿：亮部留白露纸，中暗部按层数铺淡墨水洗阶调
+                if (tone > 0.8) {
+                  cOut[o] = pr;
+                  cOut[o + 1] = pg;
+                  cOut[o + 2] = pb;
+                  cOut[o + 3] = 255;
+                } else {
+                  const stepBand = Math.floor((tone / 0.8) * tones) / tones;
+                  const wash = (1 - stepBand) * 0.38;
+                  cOut[o] = Math.round(pr + (ir - pr) * wash);
+                  cOut[o + 1] = Math.round(pg + (igr - pg) * wash);
+                  cOut[o + 2] = Math.round(pb + (ib - pb) * wash);
+                  cOut[o + 3] = 255;
+                }
+              } else {
+                // 彩色美漫：极高光留白露出纸色，其余按色块层数做高饱和平涂量化
+                if (tone > 0.9) {
+                  cOut[o] = pr;
+                  cOut[o + 1] = pg;
+                  cOut[o + 2] = pb;
+                  cOut[o + 3] = 255;
+                } else {
+                  const qL = (Math.floor(L * tones) + 0.45) / tones;
+                  const r0 = srcRgba[o];
+                  const g0 = srcRgba[o + 1];
+                  const b0 = srcRgba[o + 2];
+                  const baseL = Math.max(0.04, smoothLum[i]);
+                  const ratio = qL / baseL;
+                  const avg = (r0 + g0 + b0) / 3;
+                  // 提高饱和度让美漫印色鲜明饱满
+                  const sat = 1.32;
+                  const cr = clamp01(((avg + (r0 - avg) * sat) * ratio) / 255) * 255;
+                  const cg2 = clamp01(((avg + (g0 - avg) * sat) * ratio) / 255) * 255;
+                  const cb = clamp01(((avg + (b0 - avg) * sat) * ratio) / 255) * 255;
+                  cOut[o] = Math.round(cr);
+                  cOut[o + 1] = Math.round(cg2);
+                  cOut[o + 2] = Math.round(cb);
+                  cOut[o + 3] = 255;
+                }
+              }
+
+              // 浓墨勾线（钢笔模式下叠加暗部斜向交叉速写笔纹）
+              const em = edgeMag[i];
+              let ea = clamp01((em - edgeCut) / edgeSoft);
+              if (state.style === 'sketch') {
+                const x = i % pw;
+                const y = (i / pw) | 0;
+                if (tone < 0.52 && (x + y) % 5 === 0) ea = Math.max(ea, (0.55 - tone) * 1.15);
+                if (tone < 0.28 && (x - y + 4096) % 5 === 0) ea = Math.max(ea, 0.72);
+              }
+              if (ea > 0.01) {
+                iOut[o] = ir;
+                iOut[o + 1] = igr;
+                iOut[o + 2] = ib;
+                iOut[o + 3] = Math.round(ea * 255);
+              }
+            }
+          }
+
+          cg.putImageData(cImg, 0, 0);
+          ig.putImageData(iImg, 0, 0);
+          return invert;
+        }
+
+        // 在阴影与中间调绘制 45 度旋转美漫 Ben-Day 圆网点
+        function drawHalftoneDots(invert, pulseScale) {
+          if (state.halftone <= 0.001) return;
+          const pitch = Math.max(6.5, 9.5 * thumbScale);
+          const diag = Math.hypot(W, H);
+          const cx = W * 0.5;
+          const cy = H * 0.5;
+          const cos = Math.SQRT1_2;
+          const sin = Math.SQRT1_2;
+          const halfN = Math.ceil(diag / (pitch * 2)) + 1;
+          const maxR = pitch * 0.47 * state.halftone * pulseScale;
+          const contrast = state.contrast;
+          const isWarhol = state.style === 'warhol';
+          const qw = Math.max(1, Math.floor(pw / 2));
+          const qh = Math.max(1, Math.floor(ph / 2));
+
+          ctx.fillStyle = state.ink;
+          ctx.save();
+          ctx.globalAlpha = state.style === 'sketch' ? 0.58 : 0.76;
+          ctx.beginPath();
+
+          for (let v = -halfN; v <= halfN; v++) {
+            const vy = v * pitch;
+            for (let u = -halfN; u <= halfN; u++) {
+              const ux = u * pitch;
+              const x = cx + ux * cos - vy * sin;
+              const y = cy + ux * sin + vy * cos;
+              if (x < -pitch || x > W + pitch || y < -pitch || y > H + pitch) continue;
+
+              let gx = Math.min(pw - 1, Math.max(0, Math.round((x / W) * (pw - 1))));
+              let gy = Math.min(ph - 1, Math.max(0, Math.round((y / H) * (ph - 1))));
+              if (isWarhol) {
+                const qx = gx >= qw ? 1 : 0;
+                const qy = gy >= qh ? 1 : 0;
+                gx = Math.min(pw - 1, (gx - qx * qw) * 2);
+                gy = Math.min(ph - 1, (gy - qy * qh) * 2);
+              }
+              const idx = gy * pw + gx;
+              if (!srcAlpha[idx]) continue;
+
+              const L = clamp01((smoothLum[idx] - 0.5) * contrast + 0.5);
+              const tone = invert ? 1 - L : L;
+              // 亮部无网点，中暗部圆点随暗度平滑放大
+              const shade = clamp01((0.68 - tone) / 0.62);
+              if (shade <= 0.04) continue;
+              const r = maxR * Math.sqrt(shade);
+              if (r < 0.45) continue;
+
+              ctx.moveTo(x + r, y);
+              ctx.arc(x, y, r, 0, Math.PI * 2);
+            }
+          }
+
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // 绘制单个面板内容（供进场分镜裁切或整幅渲染复用）
+        function drawComicScene(invert, pulseScale, jx, jy) {
+          ctx.drawImage(colorLayer, 0, 0, W, H);
+          drawHalftoneDots(invert, pulseScale);
+          ctx.drawImage(inkLayer, jx, jy, W, H);
+          if (state.edgeWidth > 1.55) {
+            ctx.save();
+            ctx.globalAlpha = Math.min(0.65, (state.edgeWidth - 1.5) * 0.42);
+            ctx.drawImage(inkLayer, jx + 0.8, jy + 0.6, W, H);
+            ctx.restore();
+          }
+          // 波普四格加十字漫画分格浓墨框线
+          if (state.style === 'warhol') {
+            ctx.strokeStyle = state.ink;
+            ctx.lineWidth = Math.max(2, 3.2 * state.edgeWidth);
+            ctx.beginPath();
+            ctx.moveTo(W * 0.5, 0);
+            ctx.lineTo(W * 0.5, H);
+            ctx.moveTo(0, H * 0.5);
+            ctx.lineTo(W, H * 0.5);
+            ctx.stroke();
+          }
+        }
+
+        // ===== 重绘层 =====
+        function renderGrid(now, animStart) {
+          ctx.fillStyle = state.paper;
+          ctx.fillRect(0, 0, W, H);
+          if (!smoothLum) return true;
+
+          const invert = ensureComicLayers();
+          const motion = reduceMotion ? 'none' : state.motion;
+          const t = ((now - animStart) / 1000) * state.speed;
+
+          let pulseScale = 1;
+          if (motion === 'dotPulse' && state.halftone > 0.001) {
+            pulseScale = 1 + Math.sin(t * 2.8) * 0.16;
+          }
+
+          let jx = 0;
+          let jy = 0;
+          if (motion === 'tremor') {
+            const step = Math.floor(t * 8.5);
+            jx = (((step * 73) % 7) - 3) * 0.45 * thumbScale;
+            jy = (((step * 41) % 7) - 3) * 0.45 * thumbScale;
+          }
+
+          const revealDur = 1350 / Math.max(0.3, state.speed);
+          const revealProg = motion === 'reveal' ? clamp01((now - animStart) / revealDur) : 1;
+
+          if (motion === 'reveal' && revealProg < 1) {
+            // 漫画分镜错峰揭幕：四宫格按 4 象限依次弹开，其余按 3 道斜切漫画分镜格展开
+            const panels =
+              state.style === 'warhol'
+                ? [
+                    [0, 0, W * 0.5, 0, W * 0.5, H * 0.5, 0, H * 0.5],
+                    [W * 0.5, 0, W, 0, W, H * 0.5, W * 0.5, H * 0.5],
+                    [0, H * 0.5, W * 0.5, H * 0.5, W * 0.5, H, 0, H],
+                    [W * 0.5, H * 0.5, W, H * 0.5, W, H, W * 0.5, H],
+                  ]
+                : [
+                    [0, 0, W * 0.39, 0, W * 0.31, H, 0, H],
+                    [W * 0.39, 0, W * 0.73, 0, W * 0.65, H, W * 0.31, H],
+                    [W * 0.73, 0, W, 0, W, H, W * 0.65, H],
+                  ];
+            const n = panels.length;
+            for (let k = 0; k < n; k++) {
+              const local = smoothstep((revealProg - k * (0.52 / n)) / (1 - 0.52 * ((n - 1) / n)));
+              if (local <= 0.01) continue;
+              const p = panels[k];
+              const cy = (p[1] + p[5]) * 0.5;
+              ctx.save();
+              ctx.beginPath();
+              ctx.moveTo(p[0], cy + (p[1] - cy) * local);
+              ctx.lineTo(p[2], cy + (p[3] - cy) * local);
+              ctx.lineTo(p[4], cy + (p[5] - cy) * local);
+              ctx.lineTo(p[6], cy + (p[7] - cy) * local);
+              ctx.closePath();
+              ctx.clip();
+              drawComicScene(invert, pulseScale, jx, jy);
+              ctx.strokeStyle = state.ink;
+              ctx.lineWidth = 3;
+              ctx.stroke();
+              ctx.restore();
+            }
+          } else {
+            drawComicScene(invert, pulseScale, jx, jy);
+          }
+
+          if (motion === 'none') return true;
+          // 阴影网点调为 0 时，「网点呼吸」随之静止
+          if (motion === 'dotPulse' && state.halftone <= 0.001) return true;
+          if (motion === 'reveal' && revealProg >= 1) return true;
+          return false;
+        }
+
+        // ===== 渲染调度（静止零开销，动画约 30 帧/秒，后台暂停） =====
+        let rafId = 0;
+        let lastFrame = 0;
+        let animStart = performance.now();
+        let dirty = true;
+
+        function tick(now) {
+          rafId = 0;
+          if (document.hidden) return;
+          if (!dirty && now - lastFrame < (thumbScale > 1 ? 85 : 32)) {
+            rafId = requestAnimationFrame(tick);
+            return;
+          }
+          dirty = false;
+          lastFrame = now;
+          const settled = renderGrid(now, animStart);
+          if (!settled) rafId = requestAnimationFrame(tick);
+        }
+
+        function scheduleDraw() {
+          dirty = true;
+          if (!rafId && !document.hidden) rafId = requestAnimationFrame(tick);
+        }
+
+        // ===== 启动与监听 =====
+        readCssVars();
+        resizeViewport();
+        ctx.fillStyle = state.paper;
+        ctx.fillRect(0, 0, W, H);
+
+        let prevMotion = state.motion;
+        new MutationObserver(() => {
+          readCssVars();
+          if (state.motion !== prevMotion) {
+            prevMotion = state.motion;
+            animStart = performance.now();
+          }
+          scheduleDraw();
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+
+        window.addEventListener('resize', () => {
+          resizeViewport();
+          if (sourceDrawable) resample();
+          scheduleDraw();
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = 0;
+          } else {
+            scheduleDraw();
+          }
+        });
+
+        motionQuery.addEventListener('change', (e) => {
+          reduceMotion = e.matches;
+          scheduleDraw();
+        });
+
+        function applyFallback(kind) {
+          const demo = buildDemoScene();
+          sourceDrawable = demo;
+          srcW = demo.width;
+          srcH = demo.height;
+          showFallbackTip(kind);
+          resample();
+          animStart = performance.now();
+          scheduleDraw();
+        }
+
+        const isFile = location.protocol === 'file:';
+        const img = new Image();
+        img.onload = () => {
+          sourceDrawable = img;
+          srcW = img.naturalWidth || img.width;
+          srcH = img.naturalHeight || img.height;
+          if (!resample()) {
+            applyFallback(isFile ? 'fileBlocked' : 'webBlocked');
+            return;
+          }
+          animStart = performance.now();
+          scheduleDraw();
+        };
+        img.onerror = () => {
+          applyFallback(isFile ? 'fileMissing' : 'webMissing');
+        };
+        img.src = CONFIG.photo;
+      })();
+    </script>
+  </body>
+</html>

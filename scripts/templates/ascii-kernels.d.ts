@@ -33,6 +33,27 @@ export interface StippleOptions {
   seed?: number;
 }
 
+/** sobelField 的结果，三者都是 Float32Array(w*h) */
+export interface SobelField {
+  /** 梯度幅值 min(1, |∇| / 4)，0..1 */
+  mag: Float32Array;
+  /** 沿等亮度线的单位切向量 x 分量 -gy / |∇|，平坦处为 0 */
+  tx: Float32Array;
+  /** 沿等亮度线的单位切向量 y 分量 gx / |∇|，平坦处为 0 */
+  ty: Float32Array;
+}
+
+export interface PixelSortOptions {
+  /** 为真时逐列自上而下排序，否则逐行自左而右，默认 true */
+  vertical?: boolean;
+  /** 亮度 ≥ 1 - coverage 的不透明像素参与排序，夹到 0..1，为 0 时原样返回，默认 0.6 */
+  coverage?: number;
+  /** 段长上限占主轴长的比例，夹到 0.01..1，默认 0.5 */
+  maxSpanRatio?: number;
+  /** 超长段切分锚点的相位，取正小数部分，默认 0 */
+  phase?: number;
+}
+
 /** 返回 () => [0, 1) 的可复现随机数函数 */
 export declare function mulberry32(seed?: number): () => number;
 
@@ -92,3 +113,33 @@ export declare function hexCenters(
   size: number,
   pointy?: boolean,
 ): Float32Array;
+
+/** 高斯平滑（σ = radius，边界钳位），返回新的 Float32Array(w*h)；w、h 非正或 radius 为负抛 RangeError */
+export declare function blurScalarField(
+  field: ArrayLike<number>,
+  w: number,
+  h: number,
+  radius: number,
+): Float32Array;
+
+/** 3×3 Sobel 梯度幅值与等亮度线单位切向量，边界钳位 */
+export declare function sobelField(luma: ArrayLike<number>, w: number, h: number): SobelField;
+
+/** Marching Squares 等高线，与 levels 等长，每项为线段端点 [x0, y0, x1, y1, ...] */
+export declare function marchingContours(
+  field: ArrayLike<number>,
+  w: number,
+  h: number,
+  levels: ArrayLike<number>,
+): Float32Array[];
+
+/** Delaunay 三角剖分，返回逆时针的原始点下标三元组；不足 3 个有效点或全部共线返回空数组 */
+export declare function delaunayTriangulate(points: ArrayLike<number>): Uint32Array;
+
+/** 像素排序，返回新的 Uint8ClampedArray(w*h*4)，不改写 rgba */
+export declare function sortPixelSpans(
+  rgba: RgbaLike,
+  w: number,
+  h: number,
+  opts?: PixelSortOptions,
+): Uint8ClampedArray;

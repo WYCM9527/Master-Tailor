@@ -1,0 +1,765 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>等高线版画</title>
+    <style>
+      :root {
+        /* ===== 可调参数（由裁缝大师写入当前值，也可手动修改） ===== */
+        --mt-bg: #f4efe4; /* 舞台页面底色 */
+        --mt-levels: 16; /* 线条层数 */
+        --mt-style: topo; /* 画法：topo 地形等高线 / engrave 钞票雕版 / color 彩色等高线 */
+        --mt-stroke: 1.4px; /* 线的粗细 */
+        --mt-smooth: 1.8; /* 线条顺滑度 */
+        --mt-ink: #1b2838; /* 油墨颜色 */
+        --mt-paper: #f4efe4; /* 纸张颜色 */
+        --mt-contrast: 1.25; /* 对比度 */
+        --mt-motion: march; /* 动效：none 静止 / march 层高推进 / breathe 呼吸 / tremor 手绘微颤 */
+        --mt-speed: 1; /* 动效速度 */
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-paper);
+      }
+
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      .mt-tip {
+        position: fixed;
+        left: 14px;
+        bottom: 12px;
+        z-index: 2;
+        max-width: calc(100vw - 28px);
+        padding: 4px 10px;
+        border-radius: 4px;
+        background: rgba(10, 10, 15, 0.74);
+        color: rgba(255, 255, 255, 0.88);
+        font:
+          12px/1.5 -apple-system,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        pointer-events: none;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        canvas {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="mtCanvas" role="img" aria-label="等高线雕版图片重绘画面"></canvas>
+    <div id="mtTip" class="mt-tip" hidden></div>
+    <script>
+      // 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。
+      const CONFIG = {
+        photo: '/samples/sample-5.webp', // 图片
+      };
+
+      (function () {
+        const canvas = document.getElementById('mtCanvas');
+        const ctx = canvas.getContext('2d');
+        const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+        let reduceMotion = motionQuery.matches;
+
+        let thumbScale = 1;
+        /* @mt:thumb-start */
+        if (window.__MT_ENV && window.__MT_ENV.thumb) {
+          thumbScale = 1.65;
+        }
+        /* @mt:thumb-end */
+
+        // ===== 读不到图片时的内置示意图与提示（不需要提示小字可整段删掉 showFallbackTip） =====
+        const tipEl = document.getElementById('mtTip');
+        const FALLBACK_TEXT = {
+          fileMissing:
+            '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。',
+          fileBlocked:
+            '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。',
+          webMissing: '没找到图片，现在显示的是示意图。请检查代码里的图片路径。',
+          webBlocked:
+            '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
+        };
+        function showFallbackTip(kind) {
+          if (!tipEl) return;
+          tipEl.textContent = FALLBACK_TEXT[kind] || '';
+          tipEl.hidden = !tipEl.textContent;
+        }
+        function buildDemoScene() {
+          const c = document.createElement('canvas');
+          const w = 640;
+          const h = 480;
+          c.width = w;
+          c.height = h;
+          const g = c.getContext('2d');
+          const sky = g.createLinearGradient(0, 0, 0, h * 0.68);
+          sky.addColorStop(0, '#0d1b3e');
+          sky.addColorStop(0.52, '#2d4678');
+          sky.addColorStop(1, '#f0a36a');
+          g.fillStyle = sky;
+          g.fillRect(0, 0, w, h);
+          const glow = g.createRadialGradient(w * 0.7, h * 0.25, 12, w * 0.7, h * 0.25, 120);
+          glow.addColorStop(0, 'rgba(255, 248, 220, 1)');
+          glow.addColorStop(0.35, 'rgba(255, 224, 168, 0.55)');
+          glow.addColorStop(1, 'rgba(255, 200, 140, 0)');
+          g.fillStyle = glow;
+          g.fillRect(0, 0, w, h);
+          g.fillStyle = '#fff9e2';
+          g.beginPath();
+          g.arc(w * 0.7, h * 0.25, 34, 0, Math.PI * 2);
+          g.fill();
+          const ridges = [
+            {
+              fill: '#3c4d7a',
+              pts: [
+                [0, 0.56],
+                [0.18, 0.42],
+                [0.36, 0.52],
+                [0.58, 0.34],
+                [0.82, 0.49],
+                [1, 0.41],
+              ],
+            },
+            {
+              fill: '#233054',
+              pts: [
+                [0, 0.64],
+                [0.24, 0.48],
+                [0.46, 0.6],
+                [0.72, 0.46],
+                [0.9, 0.57],
+                [1, 0.53],
+              ],
+            },
+            {
+              fill: '#12192e',
+              pts: [
+                [0, 0.7],
+                [0.15, 0.6],
+                [0.35, 0.68],
+                [0.54, 0.58],
+                [0.78, 0.67],
+                [1, 0.61],
+              ],
+            },
+          ];
+          for (const layer of ridges) {
+            g.fillStyle = layer.fill;
+            g.beginPath();
+            g.moveTo(0, h * 0.72);
+            for (const p of layer.pts) g.lineTo(p[0] * w, p[1] * h);
+            g.lineTo(w, h * 0.72);
+            g.closePath();
+            g.fill();
+          }
+          const lake = g.createLinearGradient(0, h * 0.68, 0, h);
+          lake.addColorStop(0, '#364b74');
+          lake.addColorStop(0.5, '#1b2847');
+          lake.addColorStop(1, '#0b1020');
+          g.fillStyle = lake;
+          g.fillRect(0, h * 0.68, w, h * 0.32);
+          g.fillStyle = 'rgba(255, 232, 182, 0.72)';
+          for (let i = 0; i < 14; i++) {
+            const y = h * (0.7 + i * 0.02);
+            const rw = Math.max(10, 68 - i * 3.8 + (i % 3) * 9);
+            g.fillRect(w * 0.7 - rw / 2, y, rw, 2.5);
+          }
+          g.fillStyle = '#090d18';
+          g.beginPath();
+          g.moveTo(0, h);
+          g.lineTo(0, h * 0.75);
+          g.lineTo(w * 0.28, h * 0.84);
+          g.lineTo(w * 0.36, h);
+          g.closePath();
+          g.fill();
+          for (const tx of [0.09, 0.17, 0.23]) {
+            const baseY = h * 0.83;
+            const th = tx === 0.17 ? 96 : 68;
+            g.beginPath();
+            g.moveTo(w * tx, baseY - th);
+            g.lineTo(w * tx - th * 0.28, baseY);
+            g.lineTo(w * tx + th * 0.28, baseY);
+            g.closePath();
+            g.fill();
+          }
+          return c;
+        }
+
+        // ===== 纯算法内核（来自 ascii-kernels.js） =====
+        // 内部依赖：无
+        function hash2(x, y, seed = 0) {
+          let h = (seed | 0) ^ 0x2545f491;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          h = ((h ^ (h >>> 16)) + (x | 0)) | 0;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          h = ((h ^ (h >>> 16)) + (y | 0)) | 0;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        }
+
+        // 内部依赖：无
+        function blurScalarField(field, w, h, radius) {
+          if (!(w > 0) || !(h > 0)) throw new RangeError('blurScalarField 的 w、h 必须是正数');
+          if (!(radius >= 0)) throw new RangeError('blurScalarField 的 radius 不能为负');
+          const total = w * h;
+          const out = new Float32Array(total);
+          if (radius === 0) {
+            for (let i = 0; i < total; i++) out[i] = field[i];
+            return out;
+          }
+          const r = Math.ceil(radius * 3);
+          const kern = new Float64Array(r * 2 + 1);
+          let sum = 0;
+          for (let t = 0; t <= r * 2; t++) {
+            kern[t] = Math.exp(-((t - r) * (t - r)) / (2 * radius * radius));
+            sum += kern[t];
+          }
+          const cum = new Float64Array(r * 2 + 1);
+          for (let t = 0, acc = 0; t <= r * 2; t++) {
+            kern[t] /= sum;
+            acc += kern[t];
+            cum[t] = acc;
+          }
+          const pass = (src, dst, start, step, n) => {
+            for (let x = 0; x < n; x++) {
+              const lo = x > r ? x - r : 0;
+              const hi = x + r < n - 1 ? x + r : n - 1;
+              let acc = 0;
+              for (let j = lo; j <= hi; j++) acc += kern[j - x + r] * src[start + j * step];
+              if (x < r) acc += cum[r - x - 1] * src[start];
+              if (x + r >= n) acc += cum[x + r - n] * src[start + (n - 1) * step];
+              dst[start + x * step] = acc;
+            }
+          };
+          const a = new Float64Array(total);
+          const b = new Float64Array(total);
+          for (let i = 0; i < total; i++) a[i] = field[i];
+          for (let y = 0; y < h; y++) pass(a, b, y * w, 1, w);
+          for (let x = 0; x < w; x++) pass(b, a, x, w, h);
+          for (let i = 0; i < total; i++) out[i] = a[i];
+          return out;
+        }
+
+        // 内部依赖：无
+        function marchingContours(field, w, h, levels) {
+          const res = [];
+          if (!(w >= 2) || !(h >= 2)) {
+            for (let k = 0; k < levels.length; k++) res.push(new Float32Array(0));
+            return res;
+          }
+          const segs = [
+            [],
+            [3, 0],
+            [0, 1],
+            [3, 1],
+            [1, 2],
+            [3, 0, 1, 2],
+            [0, 2],
+            [3, 2],
+            [2, 3],
+            [0, 2],
+            [0, 1, 2, 3],
+            [1, 2],
+            [3, 1],
+            [0, 1],
+            [3, 0],
+            [],
+          ];
+          const buf = new Float32Array((w - 1) * (h - 1) * 8);
+          for (let k = 0; k < levels.length; k++) {
+            const lv = levels[k];
+            let n = 0;
+            for (let y = 0; y < h - 1; y++) {
+              const r0 = y * w;
+              const r1 = r0 + w;
+              for (let x = 0; x < w - 1; x++) {
+                const v00 = field[r0 + x];
+                const v10 = field[r0 + x + 1];
+                const v01 = field[r1 + x];
+                const v11 = field[r1 + x + 1];
+                let c =
+                  (v00 >= lv ? 1 : 0) |
+                  (v10 >= lv ? 2 : 0) |
+                  (v11 >= lv ? 4 : 0) |
+                  (v01 >= lv ? 8 : 0);
+                if (c === 0 || c === 15) continue;
+                if ((c === 5 || c === 10) && 0.25 * (v00 + v10 + v01 + v11) >= lv) c = 15 - c;
+                const seg = segs[c];
+                for (let s = 0; s < seg.length; s++) {
+                  const e = seg[s];
+                  const a = e === 1 ? v10 : e === 2 ? v01 : v00;
+                  const b = e === 0 ? v10 : e === 3 ? v01 : v11;
+                  let t = (lv - a) / (b - a);
+                  t = t > 0 ? (t < 1 ? t : 1) : 0;
+                  buf[n++] = e === 1 ? x + 1 : e === 3 ? x : x + t;
+                  buf[n++] = e === 0 ? y : e === 2 ? y + 1 : y + t;
+                  if (s & 1 && buf[n - 4] === buf[n - 2] && buf[n - 3] === buf[n - 1]) n -= 4;
+                }
+              }
+            }
+            res.push(buf.slice(0, n));
+          }
+          return res;
+        }
+
+        function clamp01(v) {
+          return v < 0 ? 0 : v > 1 ? 1 : v;
+        }
+        function parseHex(hex) {
+          const s = (hex || '#000000').trim().replace('#', '');
+          const n = parseInt(s.length === 3 ? s[0] + s[0] + s[1] + s[1] + s[2] + s[2] : s, 16);
+          if (Number.isNaN(n)) return [0, 0, 0];
+          return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        }
+        function relLum(rgb) {
+          return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+        }
+
+        // ===== 参数状态（CSS 变量即时热更新） =====
+        const state = {
+          levels: 16,
+          style: 'topo',
+          stroke: 1.4,
+          smooth: 1.8,
+          ink: '#1b2838',
+          inkRgb: [27, 40, 56],
+          paper: '#f4efe4',
+          paperRgb: [244, 239, 228],
+          contrast: 1.25,
+          motion: 'march',
+          speed: 1,
+        };
+
+        function readCssVars() {
+          const cs = getComputedStyle(document.documentElement);
+          const num = (k, fb) => {
+            const v = parseFloat(cs.getPropertyValue(k));
+            return Number.isFinite(v) ? v : fb;
+          };
+          const str = (k, fb) => cs.getPropertyValue(k).trim() || fb;
+          state.levels = Math.max(4, Math.min(40, Math.round(num('--mt-levels', 16))));
+          state.style = str('--mt-style', 'topo');
+          state.stroke = Math.max(0.4, num('--mt-stroke', 1.4));
+          state.smooth = Math.max(0.2, num('--mt-smooth', 1.8));
+          state.ink = str('--mt-ink', '#1b2838');
+          state.inkRgb = parseHex(state.ink);
+          state.paper = str('--mt-paper', '#f4efe4');
+          state.paperRgb = parseHex(state.paper);
+          state.contrast = num('--mt-contrast', 1.25);
+          state.motion = str('--mt-motion', 'march');
+          state.speed = num('--mt-speed', 1);
+        }
+
+        // ===== 视口与标量场缓存 =====
+        let W = 0;
+        let H = 0;
+        let dpr = 1;
+        let sourceDrawable = null;
+        let srcW = 0;
+        let srcH = 0;
+        let fw = 0;
+        let fh = 0;
+        let rawLum = null;
+        let rawRgba = null;
+        let rawAlpha = null;
+        let smoothField = null;
+        let smoothKey = '';
+        let staticContours = null;
+        let staticContourKey = '';
+        let colorTintCanvas = null;
+        let colorTintKey = '';
+        let maskCanvas = null;
+        let maskCtx = null;
+
+        const offCanvas = document.createElement('canvas');
+        const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+        function resizeViewport() {
+          W = Math.max(1, window.innerWidth);
+          H = Math.max(1, window.innerHeight);
+          dpr = Math.min(2, window.devicePixelRatio || 1);
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function drawCover(targetCtx, tw, th) {
+          const s = Math.max(tw / srcW, th / srcH);
+          const dw = srcW * s;
+          const dh = srcH * s;
+          targetCtx.clearRect(0, 0, tw, th);
+          targetCtx.drawImage(sourceDrawable, (tw - dw) / 2, (th - dh) / 2, dw, dh);
+        }
+
+        function resample() {
+          if (!sourceDrawable || W < 1 || H < 1) return false;
+          // 标量场网格步长：详情页约 5.2px 一格（~220×128），缩略图放大步长使等高线清晰舒展
+          const cellStep = 5.2 * thumbScale;
+          fw = Math.max(32, Math.min(250, Math.round(W / cellStep)));
+          fh = Math.max(24, Math.min(180, Math.round(H / cellStep)));
+
+          offCanvas.width = fw;
+          offCanvas.height = fh;
+          drawCover(offCtx, fw, fh);
+
+          let data;
+          try {
+            data = offCtx.getImageData(0, 0, fw, fh).data;
+          } catch {
+            return false;
+          }
+
+          const total = fw * fh;
+          rawRgba = new Uint8ClampedArray(data);
+          rawLum = new Float32Array(total);
+          rawAlpha = new Uint8Array(total);
+          for (let i = 0; i < total; i++) {
+            const o = i * 4;
+            rawAlpha[i] = data[o + 3] >= 64 ? 1 : 0;
+            rawLum[i] = (0.2126 * data[o] + 0.7152 * data[o + 1] + 0.0722 * data[o + 2]) / 255;
+          }
+          smoothKey = '';
+          staticContourKey = '';
+          return true;
+        }
+
+        function shouldInvertForPositive() {
+          const paperL = relLum(state.paperRgb);
+          if (state.style === 'color') return paperL > 0.55;
+          return relLum(state.inkRgb) < paperL;
+        }
+
+        // 构建平滑后的标量高度场（只在图片、尺寸、对比度或顺滑度变化时重算）
+        function ensureSmoothField() {
+          const invert = shouldInvertForPositive();
+          const key = [fw, fh, state.contrast.toFixed(3), state.smooth.toFixed(2), invert ? 1 : 0].join(
+            '|',
+          );
+          if (key === smoothKey && smoothField) return invert;
+
+          const total = fw * fh;
+          const contrasted = new Float32Array(total);
+          const c = state.contrast;
+          for (let i = 0; i < total; i++) {
+            const l = clamp01((rawLum[i] - 0.5) * c + 0.5);
+            // weight 代表“墨量高度”：正片下高值处需要更密的轮廓与雕版刻纹
+            contrasted[i] = invert ? 1 - l : l;
+          }
+          smoothField = blurScalarField(contrasted, fw, fh, state.smooth * 0.65);
+          smoothKey = key;
+          staticContourKey = '';
+          return invert;
+        }
+
+        function buildLevelArray(count, phaseShift) {
+          const arr = new Float32Array(count);
+          // 非线性幂次分布让高墨量区（暗部或亮高光）等高线更密集，立体体积感更强
+          for (let k = 0; k < count; k++) {
+            const u = ((k + 0.5 + phaseShift) % count + count) % count / count;
+            arr[k] = 0.06 + 0.88 * Math.pow(u, 0.86);
+          }
+          arr.sort();
+          return arr;
+        }
+
+        // 绘制钞票铜版雕版特有的弧形凹版平行刻纹（连续折线连接、平头端帽避免软件光栅化圆帽爆炸）
+        function drawEngraveGuilloche(sx, sy, strokeBase, tremorSeed) {
+          const pitch = Math.max(5.5, (8.2 - state.levels * 0.08) * thumbScale);
+          const lineCount = Math.ceil((H + 60) / pitch);
+          const stepX = Math.max(6, 7 * thumbScale);
+          ctx.strokeStyle = state.ink;
+          ctx.lineCap = 'butt';
+          ctx.lineJoin = 'bevel';
+
+          const buckets = [new Path2D(), new Path2D()];
+          const widths = [strokeBase * 0.52, strokeBase * 1.05];
+
+          for (let row = -2; row < lineCount; row++) {
+            const baseY = row * pitch;
+            let curBucket = -1;
+            for (let x = 0; x <= W + stepX; x += stepX) {
+              const nx = x / W;
+              const y = baseY + Math.sin(nx * 9.2 + row * 0.14) * pitch * 0.65;
+              const gx = Math.min(fw - 1, Math.max(0, Math.round(x / sx)));
+              const gy = Math.min(fh - 1, Math.max(0, Math.round(y / sy)));
+              const idx = gy * fw + gx;
+              const w = rawAlpha[idx] ? smoothField[idx] : 0;
+              const nextB = w > 0.62 ? 1 : w > 0.32 ? 0 : -1;
+              const j = tremorSeed ? (hash2(gx, row, tremorSeed) - 0.5) * 0.8 : 0;
+              if (nextB !== curBucket) {
+                if (curBucket >= 0) buckets[curBucket].lineTo(x, y + j);
+                if (nextB >= 0) buckets[nextB].moveTo(x, y + j);
+                curBucket = nextB;
+              } else if (curBucket >= 0) {
+                buckets[curBucket].lineTo(x, y + j);
+              }
+            }
+          }
+
+          ctx.save();
+          ctx.globalAlpha = 0.52;
+          for (let b = 0; b < 2; b++) {
+            ctx.lineWidth = widths[b];
+            ctx.stroke(buckets[b]);
+          }
+          ctx.restore();
+        }
+
+        // ===== 重绘层 =====
+        function renderGrid(now, animStart) {
+          ctx.fillStyle = state.paper;
+          ctx.fillRect(0, 0, W, H);
+          if (!rawLum) return true;
+
+          ensureSmoothField();
+          const motion = reduceMotion ? 'none' : state.motion;
+          const t = ((now - animStart) / 1000) * state.speed;
+          const count = state.levels;
+          const sx = W / (fw - 1);
+          const sy = H / (fh - 1);
+          const strokeBase = state.stroke * (thumbScale > 1 ? 1.25 : 1);
+          const tremorStep = motion === 'tremor' ? (Math.floor(t * 8) % 16) + 1 : 0;
+          const breatheScale = motion === 'breathe' ? 1 + Math.sin(t * 2.1) * 0.16 : 1;
+
+          // 提取或复用 Marching Squares 等高线
+          let contours;
+          let levels;
+          if (motion === 'march') {
+            levels = buildLevelArray(count, t * 0.48);
+            contours = marchingContours(smoothField, fw, fh, levels);
+          } else {
+            const cKey = smoothKey + '|' + count;
+            if (cKey !== staticContourKey || !staticContours) {
+              levels = buildLevelArray(count, 0);
+              staticContours = { levels, contours: marchingContours(smoothField, fw, fh, levels) };
+              staticContourKey = cKey;
+            }
+            levels = staticContours.levels;
+            contours = staticContours.contours;
+          }
+
+          // 钞票雕版先铺一层受明暗调制的弧形凹版细线底纹
+          if (state.style === 'engrave') {
+            drawEngraveGuilloche(sx, sy, strokeBase, tremorStep);
+          }
+
+          ctx.lineCap = 'butt';
+          ctx.lineJoin = 'bevel';
+
+          if (state.style === 'color') {
+            // 彩色等高线：先将首曲线与计曲线合并为两次批量描边，再用 source-in 套印提亮后的原图色彩
+            const tKey = fw + '|' + fh + '|' + state.contrast.toFixed(3);
+            if (tKey !== colorTintKey || !colorTintCanvas) {
+              colorTintCanvas = document.createElement('canvas');
+              colorTintCanvas.width = fw;
+              colorTintCanvas.height = fh;
+              const tg = colorTintCanvas.getContext('2d');
+              const tImg = tg.createImageData(fw, fh);
+              const tOut = tImg.data;
+              const c = state.contrast;
+              for (let p = 0; p < fw * fh; p++) {
+                const o = p * 4;
+                const r0 = rawRgba[o];
+                const g0 = rawRgba[o + 1];
+                const b0 = rawRgba[o + 2];
+                const avg = (r0 + g0 + b0) / 3;
+                const sat = 1.28;
+                tOut[o] = Math.round(
+                  clamp01((((avg + (r0 - avg) * sat) / 255 - 0.5) * c + 0.56)) * 255,
+                );
+                tOut[o + 1] = Math.round(
+                  clamp01((((avg + (g0 - avg) * sat) / 255 - 0.5) * c + 0.56)) * 255,
+                );
+                tOut[o + 2] = Math.round(
+                  clamp01((((avg + (b0 - avg) * sat) / 255 - 0.5) * c + 0.56)) * 255,
+                );
+                tOut[o + 3] = rawAlpha[p] ? 255 : 0;
+              }
+              tg.putImageData(tImg, 0, 0);
+              colorTintKey = tKey;
+            }
+            if (!maskCanvas) {
+              maskCanvas = document.createElement('canvas');
+              maskCtx = maskCanvas.getContext('2d');
+            }
+            if (maskCanvas.width !== canvas.width || maskCanvas.height !== canvas.height) {
+              maskCanvas.width = canvas.width;
+              maskCanvas.height = canvas.height;
+            }
+            maskCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            maskCtx.clearRect(0, 0, W, H);
+            maskCtx.globalCompositeOperation = 'source-over';
+            maskCtx.lineCap = 'butt';
+            maskCtx.lineJoin = 'bevel';
+            maskCtx.strokeStyle = '#ffffff';
+
+            for (let passIdx = 0; passIdx < 2; passIdx++) {
+              maskCtx.globalAlpha = passIdx === 1 ? 1 : 0.78;
+              maskCtx.lineWidth = strokeBase * (passIdx === 1 ? 1.42 : 0.88) * breatheScale;
+              maskCtx.beginPath();
+              for (let k = 0; k < contours.length; k++) {
+                if ((k % 4 === 3 ? 1 : 0) !== passIdx) continue;
+                const segs = contours[k];
+                for (let i = 0; i < segs.length; i += 4) {
+                  const mx = Math.min(fw - 1, Math.max(0, Math.round((segs[i] + segs[i + 2]) * 0.5)));
+                  const my = Math.min(
+                    fh - 1,
+                    Math.max(0, Math.round((segs[i + 1] + segs[i + 3]) * 0.5)),
+                  );
+                  if (!rawAlpha[my * fw + mx]) continue;
+                  const j = tremorStep ? (hash2(mx, my, tremorStep) - 0.5) * 1.15 : 0;
+                  maskCtx.moveTo(segs[i] * sx + j, segs[i + 1] * sy - j);
+                  maskCtx.lineTo(segs[i + 2] * sx + j, segs[i + 3] * sy - j);
+                }
+              }
+              maskCtx.stroke();
+            }
+
+            maskCtx.globalAlpha = 1;
+            maskCtx.globalCompositeOperation = 'source-in';
+            maskCtx.imageSmoothingEnabled = true;
+            maskCtx.drawImage(colorTintCanvas, 0, 0, W, H);
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.drawImage(maskCanvas, 0, 0);
+            ctx.restore();
+          } else {
+            // 单色测绘等高线 / 钞票主轮廓雕版线：合并为首曲线与计曲线两次批量描边，软件渲染也极速流畅
+            const minorPath = new Path2D();
+            const majorPath = new Path2D();
+            for (let k = 0; k < contours.length; k++) {
+              const segs = contours[k];
+              if (segs.length === 0) continue;
+              const target = k % 4 === 3 ? majorPath : minorPath;
+              for (let i = 0; i < segs.length; i += 4) {
+                const mx = Math.round((segs[i] + segs[i + 2]) * 0.5);
+                const my = Math.round((segs[i + 1] + segs[i + 3]) * 0.5);
+                const idx =
+                  Math.min(fh - 1, Math.max(0, my)) * fw + Math.min(fw - 1, Math.max(0, mx));
+                if (!rawAlpha[idx]) continue;
+                const jx = tremorStep ? (hash2(mx, my, tremorStep) - 0.5) * 1.15 : 0;
+                const jy = tremorStep ? (hash2(my, mx, tremorStep + 19) - 0.5) * 1.15 : 0;
+                target.moveTo(segs[i] * sx + jx, segs[i + 1] * sy + jy);
+                target.lineTo(segs[i + 2] * sx + jx, segs[i + 3] * sy + jy);
+              }
+            }
+            ctx.save();
+            ctx.strokeStyle = state.ink;
+            ctx.globalAlpha = 0.68;
+            ctx.lineWidth = strokeBase * 0.82 * breatheScale;
+            ctx.stroke(minorPath);
+            ctx.globalAlpha = 0.96;
+            ctx.lineWidth = strokeBase * 1.52 * breatheScale;
+            ctx.stroke(majorPath);
+            ctx.restore();
+          }
+
+          return motion === 'none';
+        }
+
+        // ===== 渲染调度（静止零开销，动画约 30 帧/秒，后台暂停） =====
+        let rafId = 0;
+        let lastFrame = 0;
+        let animStart = performance.now();
+        let dirty = true;
+
+        function tick(now) {
+          rafId = 0;
+          if (document.hidden) return;
+          if (!dirty && now - lastFrame < (thumbScale > 1 ? 85 : 32)) {
+            rafId = requestAnimationFrame(tick);
+            return;
+          }
+          dirty = false;
+          lastFrame = now;
+          const settled = renderGrid(now, animStart);
+          if (!settled) rafId = requestAnimationFrame(tick);
+        }
+
+        function scheduleDraw() {
+          dirty = true;
+          if (!rafId && !document.hidden) rafId = requestAnimationFrame(tick);
+        }
+
+        // ===== 启动与监听 =====
+        readCssVars();
+        resizeViewport();
+        ctx.fillStyle = state.paper;
+        ctx.fillRect(0, 0, W, H);
+
+        let prevMotion = state.motion;
+        new MutationObserver(() => {
+          readCssVars();
+          if (state.motion !== prevMotion) {
+            prevMotion = state.motion;
+            animStart = performance.now();
+          }
+          scheduleDraw();
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+
+        window.addEventListener('resize', () => {
+          resizeViewport();
+          if (sourceDrawable) resample();
+          scheduleDraw();
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = 0;
+          } else {
+            scheduleDraw();
+          }
+        });
+
+        motionQuery.addEventListener('change', (e) => {
+          reduceMotion = e.matches;
+          scheduleDraw();
+        });
+
+        function applyFallback(kind) {
+          const demo = buildDemoScene();
+          sourceDrawable = demo;
+          srcW = demo.width;
+          srcH = demo.height;
+          showFallbackTip(kind);
+          resample();
+          animStart = performance.now();
+          scheduleDraw();
+        }
+
+        const isFile = location.protocol === 'file:';
+        const img = new Image();
+        img.onload = () => {
+          sourceDrawable = img;
+          srcW = img.naturalWidth || img.width;
+          srcH = img.naturalHeight || img.height;
+          if (!resample()) {
+            applyFallback(isFile ? 'fileBlocked' : 'webBlocked');
+            return;
+          }
+          animStart = performance.now();
+          scheduleDraw();
+        };
+        img.onerror = () => {
+          applyFallback(isFile ? 'fileMissing' : 'webMissing');
+        };
+        img.src = CONFIG.photo;
+      })();
+    </script>
+  </body>
+</html>

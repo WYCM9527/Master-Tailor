@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>流动笔触画</title>
+    <style>
+      :root {
+        /* ===== 可调参数（由裁缝大师写入当前值，也可手动修改） ===== */
+        --mt-bg: #0c1018; /* 舞台页面底色 */
+        --mt-density: 1.1; /* 笔触密度 */
+        --mt-brush: stream; /* 笔触样式：stream 流线短笔 / impasto 厚涂宽笔 / pointil 点彩短撇 */
+        --mt-length: 22px; /* 笔触长度 */
+        --mt-width: 4px; /* 笔触粗细 */
+        --mt-swirl: 0.35; /* 笔触漩涡 */
+        --mt-surface: #0c1018; /* 底色 */
+        --mt-contrast: 1.2; /* 对比度 */
+        --mt-motion: drift; /* 动效：none 静止 / drift 顺流游走 / sway 微风摇曳 / reveal 进场逐笔落画 */
+        --mt-speed: 1; /* 动效速度 */
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mt-surface);
+      }
+
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      .mt-tip {
+        position: fixed;
+        left: 14px;
+        bottom: 12px;
+        z-index: 2;
+        max-width: calc(100vw - 28px);
+        padding: 4px 10px;
+        border-radius: 4px;
+        background: rgba(10, 10, 15, 0.74);
+        color: rgba(255, 255, 255, 0.88);
+        font:
+          12px/1.5 -apple-system,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        pointer-events: none;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        canvas {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="mtCanvas" role="img" aria-label="流动油画笔触图片重绘画面"></canvas>
+    <div id="mtTip" class="mt-tip" hidden></div>
+    <script>
+      // 这个效果要读取图片的像素。把 CONFIG 里的 ./your-image.jpg 换成自己的图片后，请用编辑器预览或本地开发服务器打开页面；直接双击文件时浏览器不让读，会显示内置示意图。
+      const CONFIG = {
+        photo: '/samples/sample-1.webp', // 图片
+      };
+
+      (function () {
+        const canvas = document.getElementById('mtCanvas');
+        const ctx = canvas.getContext('2d');
+        const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+        let reduceMotion = motionQuery.matches;
+
+        let thumbScale = 1;
+        /* @mt:thumb-start */
+        if (window.__MT_ENV && window.__MT_ENV.thumb) {
+          thumbScale = 1.65;
+        }
+        /* @mt:thumb-end */
+
+        // ===== 读不到图片时的内置示意图与提示（不需要提示小字可整段删掉 showFallbackTip） =====
+        const tipEl = document.getElementById('mtTip');
+        const FALLBACK_TEXT = {
+          fileMissing:
+            '没找到图片，现在显示的是示意图。把代码里的图片路径换成你的图片后，别直接双击文件：用编辑器的本地预览打开，或让 AI 帮你启动本地预览。',
+          fileBlocked:
+            '直接双击打开时，浏览器不允许读取图片，现在显示的是示意图。用编辑器的本地预览打开，或让 AI 帮你启动本地预览，就能看到你的图片。',
+          webMissing: '没找到图片，现在显示的是示意图。请检查代码里的图片路径。',
+          webBlocked:
+            '这张图片在别的网站上，浏览器不允许读取，现在显示的是示意图。把图片放到和页面同一个网站下再引用。',
+        };
+        function showFallbackTip(kind) {
+          if (!tipEl) return;
+          tipEl.textContent = FALLBACK_TEXT[kind] || '';
+          tipEl.hidden = !tipEl.textContent;
+        }
+        function buildDemoScene() {
+          const c = document.createElement('canvas');
+          const w = 640;
+          const h = 480;
+          c.width = w;
+          c.height = h;
+          const g = c.getContext('2d');
+          const sky = g.createLinearGradient(0, 0, 0, h * 0.68);
+          sky.addColorStop(0, '#0d1b3e');
+          sky.addColorStop(0.52, '#2d4678');
+          sky.addColorStop(1, '#f0a36a');
+          g.fillStyle = sky;
+          g.fillRect(0, 0, w, h);
+          const glow = g.createRadialGradient(w * 0.7, h * 0.25, 12, w * 0.7, h * 0.25, 120);
+          glow.addColorStop(0, 'rgba(255, 248, 220, 1)');
+          glow.addColorStop(0.35, 'rgba(255, 224, 168, 0.55)');
+          glow.addColorStop(1, 'rgba(255, 200, 140, 0)');
+          g.fillStyle = glow;
+          g.fillRect(0, 0, w, h);
+          g.fillStyle = '#fff9e2';
+          g.beginPath();
+          g.arc(w * 0.7, h * 0.25, 34, 0, Math.PI * 2);
+          g.fill();
+          const ridges = [
+            {
+              fill: '#3c4d7a',
+              pts: [
+                [0, 0.56],
+                [0.18, 0.42],
+                [0.36, 0.52],
+                [0.58, 0.34],
+                [0.82, 0.49],
+                [1, 0.41],
+              ],
+            },
+            {
+              fill: '#233054',
+              pts: [
+                [0, 0.64],
+                [0.24, 0.48],
+                [0.46, 0.6],
+                [0.72, 0.46],
+                [0.9, 0.57],
+                [1, 0.53],
+              ],
+            },
+            {
+              fill: '#12192e',
+              pts: [
+                [0, 0.7],
+                [0.15, 0.6],
+                [0.35, 0.68],
+                [0.54, 0.58],
+                [0.78, 0.67],
+                [1, 0.61],
+              ],
+            },
+          ];
+          for (const layer of ridges) {
+            g.fillStyle = layer.fill;
+            g.beginPath();
+            g.moveTo(0, h * 0.72);
+            for (const p of layer.pts) g.lineTo(p[0] * w, p[1] * h);
+            g.lineTo(w, h * 0.72);
+            g.closePath();
+            g.fill();
+          }
+          const lake = g.createLinearGradient(0, h * 0.68, 0, h);
+          lake.addColorStop(0, '#364b74');
+          lake.addColorStop(0.5, '#1b2847');
+          lake.addColorStop(1, '#0b1020');
+          g.fillStyle = lake;
+          g.fillRect(0, h * 0.68, w, h * 0.32);
+          g.fillStyle = 'rgba(255, 232, 182, 0.72)';
+          for (let i = 0; i < 14; i++) {
+            const y = h * (0.7 + i * 0.02);
+            const rw = Math.max(10, 68 - i * 3.8 + (i % 3) * 9);
+            g.fillRect(w * 0.7 - rw / 2, y, rw, 2.5);
+          }
+          g.fillStyle = '#090d18';
+          g.beginPath();
+          g.moveTo(0, h);
+          g.lineTo(0, h * 0.75);
+          g.lineTo(w * 0.28, h * 0.84);
+          g.lineTo(w * 0.36, h);
+          g.closePath();
+          g.fill();
+          for (const tx of [0.09, 0.17, 0.23]) {
+            const baseY = h * 0.83;
+            const th = tx === 0.17 ? 96 : 68;
+            g.beginPath();
+            g.moveTo(w * tx, baseY - th);
+            g.lineTo(w * tx - th * 0.28, baseY);
+            g.lineTo(w * tx + th * 0.28, baseY);
+            g.closePath();
+            g.fill();
+          }
+          return c;
+        }
+
+        // ===== 纯算法内核（来自 ascii-kernels.js） =====
+        // 内部依赖：无
+        function hash2(x, y, seed = 0) {
+          let h = (seed | 0) ^ 0x2545f491;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          h = ((h ^ (h >>> 16)) + (x | 0)) | 0;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          h = ((h ^ (h >>> 16)) + (y | 0)) | 0;
+          h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+          h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+          return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        }
+
+        // 内部依赖：无
+        function blurScalarField(field, w, h, radius) {
+          if (!(w > 0) || !(h > 0)) throw new RangeError('blurScalarField 的 w、h 必须是正数');
+          if (!(radius >= 0)) throw new RangeError('blurScalarField 的 radius 不能为负');
+          const total = w * h;
+          const out = new Float32Array(total);
+          if (radius === 0) {
+            for (let i = 0; i < total; i++) out[i] = field[i];
+            return out;
+          }
+          const r = Math.ceil(radius * 3);
+          const kern = new Float64Array(r * 2 + 1);
+          let sum = 0;
+          for (let t = 0; t <= r * 2; t++) {
+            kern[t] = Math.exp(-((t - r) * (t - r)) / (2 * radius * radius));
+            sum += kern[t];
+          }
+          const cum = new Float64Array(r * 2 + 1);
+          for (let t = 0, acc = 0; t <= r * 2; t++) {
+            kern[t] /= sum;
+            acc += kern[t];
+            cum[t] = acc;
+          }
+          const pass = (src, dst, start, step, n) => {
+            for (let x = 0; x < n; x++) {
+              const lo = x > r ? x - r : 0;
+              const hi = x + r < n - 1 ? x + r : n - 1;
+              let acc = 0;
+              for (let j = lo; j <= hi; j++) acc += kern[j - x + r] * src[start + j * step];
+              if (x < r) acc += cum[r - x - 1] * src[start];
+              if (x + r >= n) acc += cum[x + r - n] * src[start + (n - 1) * step];
+              dst[start + x * step] = acc;
+            }
+          };
+          const a = new Float64Array(total);
+          const b = new Float64Array(total);
+          for (let i = 0; i < total; i++) a[i] = field[i];
+          for (let y = 0; y < h; y++) pass(a, b, y * w, 1, w);
+          for (let x = 0; x < w; x++) pass(b, a, x, w, h);
+          for (let i = 0; i < total; i++) out[i] = a[i];
+          return out;
+        }
+
+        // 内部依赖：无
+        function sobelField(luma, w, h) {
+          const total = w > 0 && h > 0 ? w * h : 0;
+          const mag = new Float32Array(total);
+          const tx = new Float32Array(total);
+          const ty = new Float32Array(total);
+          if (total === 0) return { mag, tx, ty };
+          for (let y = 0; y < h; y++) {
+            const r0 = (y > 0 ? y - 1 : 0) * w;
+            const r1 = y * w;
+            const r2 = (y < h - 1 ? y + 1 : h - 1) * w;
+            for (let x = 0; x < w; x++) {
+              const xl = x > 0 ? x - 1 : 0;
+              const xr = x < w - 1 ? x + 1 : w - 1;
+              const nw = luma[r0 + xl];
+              const nn = luma[r0 + x];
+              const ne = luma[r0 + xr];
+              const ww = luma[r1 + xl];
+              const ee = luma[r1 + xr];
+              const sw = luma[r2 + xl];
+              const ss = luma[r2 + x];
+              const se = luma[r2 + xr];
+              const gx = ne + 2 * ee + se - (nw + 2 * ww + sw);
+              const gy = sw + 2 * ss + se - (nw + 2 * nn + ne);
+              const len = Math.sqrt(gx * gx + gy * gy);
+              const i = r1 + x;
+              mag[i] = Math.min(1, len / 4);
+              if (len >= 1e-6) {
+                tx[i] = -gy / len;
+                ty[i] = gx / len;
+              }
+            }
+          }
+          return { mag, tx, ty };
+        }
+
+        function clamp01(v) {
+          return v < 0 ? 0 : v > 1 ? 1 : v;
+        }
+        function parseHex(hex) {
+          const s = (hex || '#000000').trim().replace('#', '');
+          const n = parseInt(s.length === 3 ? s[0] + s[0] + s[1] + s[1] + s[2] + s[2] : s, 16);
+          if (Number.isNaN(n)) return [0, 0, 0];
+          return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        }
+        function relLum(rgb) {
+          return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+        }
+
+        // ===== 参数状态（CSS 变量即时热更新） =====
+        const state = {
+          density: 1.1,
+          brush: 'stream',
+          length: 22,
+          width: 4,
+          swirl: 0.35,
+          surface: '#0c1018',
+          surfaceRgb: [12, 16, 24],
+          contrast: 1.2,
+          motion: 'drift',
+          speed: 1,
+        };
+
+        function readCssVars() {
+          const cs = getComputedStyle(document.documentElement);
+          const num = (k, fb) => {
+            const v = parseFloat(cs.getPropertyValue(k));
+            return Number.isFinite(v) ? v : fb;
+          };
+          const str = (k, fb) => cs.getPropertyValue(k).trim() || fb;
+          state.density = Math.max(0.3, Math.min(2.2, num('--mt-density', 1.1)));
+          state.brush = str('--mt-brush', 'stream');
+          state.length = Math.max(4, num('--mt-length', 22));
+          state.width = Math.max(1, num('--mt-width', 4));
+          state.swirl = clamp01(num('--mt-swirl', 0.35));
+          state.surface = str('--mt-surface', '#0c1018');
+          state.surfaceRgb = parseHex(state.surface);
+          state.contrast = num('--mt-contrast', 1.2);
+          state.motion = str('--mt-motion', 'drift');
+          state.speed = num('--mt-speed', 1);
+        }
+
+        // ===== 视口、流场与预积分笔触缓存 =====
+        let W = 0;
+        let H = 0;
+        let dpr = 1;
+        let sourceDrawable = null;
+        let srcW = 0;
+        let srcH = 0;
+        let fw = 0;
+        let fh = 0;
+        let fieldRgba = null;
+        let fieldLum = null;
+        let fieldAlpha = null;
+        let edgeTang = null;
+        let underCanvas = null;
+
+        let strokes = null;
+        let strokeCacheKey = '';
+
+        const offCanvas = document.createElement('canvas');
+        const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+        function resizeViewport() {
+          W = Math.max(1, window.innerWidth);
+          H = Math.max(1, window.innerHeight);
+          dpr = Math.min(2, window.devicePixelRatio || 1);
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function drawCover(targetCtx, tw, th) {
+          const s = Math.max(tw / srcW, th / srcH);
+          const dw = srcW * s;
+          const dh = srcH * s;
+          targetCtx.clearRect(0, 0, tw, th);
+          targetCtx.drawImage(sourceDrawable, (tw - dw) / 2, (th - dh) / 2, dw, dh);
+        }
+
+        function resample() {
+          if (!sourceDrawable || W < 1 || H < 1) return false;
+          const step = Math.max(3, Math.round(4.5 * thumbScale));
+          fw = Math.max(32, Math.min(260, Math.round(W / step)));
+          fh = Math.max(24, Math.min(180, Math.round(H / step)));
+
+          offCanvas.width = fw;
+          offCanvas.height = fh;
+          drawCover(offCtx, fw, fh);
+
+          let data;
+          try {
+            data = offCtx.getImageData(0, 0, fw, fh).data;
+          } catch {
+            return false;
+          }
+
+          const total = fw * fh;
+          fieldRgba = new Uint8ClampedArray(data);
+          fieldLum = new Float32Array(total);
+          fieldAlpha = new Uint8Array(total);
+          for (let i = 0; i < total; i++) {
+            const o = i * 4;
+            fieldAlpha[i] = data[o + 3] >= 64 ? 1 : 0;
+            fieldLum[i] = (0.2126 * data[o] + 0.7152 * data[o + 1] + 0.0722 * data[o + 2]) / 255;
+          }
+
+          // 平滑亮度场后求 Sobel 轮廓切向量，使笔触沿大结构平滑拐弯而不被噪点打乱
+          const smoothL = blurScalarField(fieldLum, fw, fh, 2.1);
+          edgeTang = sobelField(smoothL, fw, fh);
+
+          // 油画薄涂底色画布（垫在笔触缝隙下方增加厚重感，同时保留底色渗透）
+          if (!underCanvas) underCanvas = document.createElement('canvas');
+          underCanvas.width = Math.max(16, Math.round(fw * 0.32));
+          underCanvas.height = Math.max(12, Math.round(fh * 0.32));
+          drawCover(underCanvas.getContext('2d'), underCanvas.width, underCanvas.height);
+
+          strokeCacheKey = '';
+          return true;
+        }
+
+        // 在屏幕坐标 (px, py) 处查询混合单位流向量（轮廓切向 + 平滑漩涡旋度场）
+        function sampleFlow(px, py, swirl) {
+          const gx = Math.min(fw - 1, Math.max(0, Math.round((px / W) * (fw - 1))));
+          const gy = Math.min(fh - 1, Math.max(0, Math.round((py / H) * (fh - 1))));
+          const idx = gy * fw + gx;
+          const em = Math.min(1, edgeTang.mag[idx] * 3.4);
+          const etx = edgeTang.tx[idx];
+          const ety = edgeTang.ty[idx];
+
+          // 无散度二维流函数 ψ(u, v) 的解析旋度向量，形成柔和连绵的梵高式星空漩涡
+          const u = (px / Math.max(W, H)) * 6.8;
+          const v = (py / Math.max(W, H)) * 6.8;
+          const cx =
+            Math.cos(v * 1.35 + Math.sin(u * 0.9)) * 0.7 +
+            Math.cos(v * 2.7 - u * 1.4) * 0.35;
+          const cy =
+            -Math.sin(u * 1.35 + Math.cos(v * 0.9)) * 0.7 +
+            Math.sin(u * 2.5 + v * 1.3) * 0.35;
+          const clen = Math.hypot(cx, cy) || 1;
+          const sx = cx / clen;
+          const sy = cy / clen;
+
+          // 边缘处优先贴合轮廓切线，平坦背景处按 swirl 强度卷起漩涡，swirl=0 时退化为微倾笔势
+          const baseX = (1 - swirl) * 0.94 + swirl * sx;
+          const baseY = (1 - swirl) * -0.34 + swirl * sy;
+          const edgeW = clamp01(em * (1.15 - swirl * 0.38));
+          // 让切向量与背景漩涡方向同向对齐，避免正反 180 度折返跳变
+          const align = etx * baseX + ety * baseY < 0 ? -1 : 1;
+          const vx = baseX * (1 - edgeW) + etx * align * edgeW;
+          const vy = baseY * (1 - edgeW) + ety * align * edgeW;
+          const vlen = Math.hypot(vx, vy) || 1;
+          return [vx / vlen, vy / vlen];
+        }
+
+        // 生成并缓存全图笔触流线轨迹（只在尺寸、图片或结构参数改变时重算）
+        function ensureStrokes() {
+          const key = [
+            W,
+            H,
+            state.density.toFixed(2),
+            state.brush,
+            state.length.toFixed(1),
+            state.swirl.toFixed(2),
+            state.contrast.toFixed(2),
+          ].join('|');
+          if (key === strokeCacheKey && strokes) return;
+          strokeCacheKey = key;
+
+          const baseSpacing =
+            (state.brush === 'impasto' ? 14.5 : state.brush === 'pointil' ? 10.5 : 11.8) *
+            thumbScale;
+          const spacing = Math.max(6.2, baseSpacing / Math.sqrt(state.density));
+          const cols = Math.max(4, Math.ceil(W / spacing));
+          const rows = Math.max(4, Math.ceil(H / spacing));
+          const strokeLen =
+            (state.brush === 'pointil' ? state.length * 0.58 : state.length) * thumbScale;
+          const segStep = strokeLen / 4;
+          const contrast = state.contrast;
+          const list = [];
+
+          for (let ry = 0; ry < rows; ry++) {
+            for (let rx = 0; rx < cols; rx++) {
+              const jx = (hash2(rx, ry, 11) - 0.5) * spacing * 0.92;
+              const jy = (hash2(rx, ry, 23) - 0.5) * spacing * 0.92;
+              const x0 = (rx + 0.5) * spacing + jx;
+              const y0 = (ry + 0.5) * spacing + jy;
+              if (x0 < -spacing || x0 > W + spacing || y0 < -spacing || y0 > H + spacing) continue;
+
+              const gx = Math.min(fw - 1, Math.max(0, Math.round((x0 / W) * (fw - 1))));
+              const gy = Math.min(fh - 1, Math.max(0, Math.round((y0 / H) * (fh - 1))));
+              const idx = gy * fw + gx;
+              if (!fieldAlpha[idx]) continue;
+
+              const o = idx * 4;
+              const lum = clamp01((fieldLum[idx] - 0.5) * contrast + 0.5);
+              // 印象派油彩微扰：冷暖轻推让相邻笔触富有手工调色层次
+              const tint = (hash2(rx, ry, 41) - 0.5) * 22;
+              const cr = Math.max(
+                0,
+                Math.min(
+                  255,
+                  Math.round(clamp01((fieldRgba[o] / 255 - 0.5) * contrast + 0.5) * 255 + tint),
+                ),
+              );
+              const cg = Math.max(
+                0,
+                Math.min(
+                  255,
+                  Math.round(
+                    clamp01((fieldRgba[o + 1] / 255 - 0.5) * contrast + 0.5) * 255 + tint * 0.4,
+                  ),
+                ),
+              );
+              const cb = Math.max(
+                0,
+                Math.min(
+                  255,
+                  Math.round(clamp01((fieldRgba[o + 2] / 255 - 0.5) * contrast + 0.5) * 255 - tint),
+                ),
+              );
+
+              // 沿流场双向积分 5 个控制点（共 4 段），使笔触以采样点为中心自然弯曲
+              const pts = new Float32Array(10);
+              pts[4] = x0;
+              pts[5] = y0;
+              let fx = x0;
+              let fy = y0;
+              for (let s = 1; s <= 2; s++) {
+                const v = sampleFlow(fx, fy, state.swirl);
+                fx += v[0] * segStep;
+                fy += v[1] * segStep;
+                pts[4 + s * 2] = fx;
+                pts[5 + s * 2] = fy;
+              }
+              let bx = x0;
+              let by = y0;
+              for (let s = 1; s <= 2; s++) {
+                const v = sampleFlow(bx, by, state.swirl);
+                bx -= v[0] * segStep;
+                by -= v[1] * segStep;
+                pts[4 - s * 2] = bx;
+                pts[5 - s * 2] = by;
+              }
+
+              // 量化到 64 色油画调色桶，同色笔触合并为单次批量 stroke，兼顾软件渲染极速与印象派色阶
+              const qr = Math.min(255, Math.round(cr / 28) * 28);
+              const qg = Math.min(255, Math.round(cg / 28) * 28);
+              const qb = Math.min(255, Math.round(cb / 28) * 28);
+              const hr = Math.min(255, qr + 40);
+              const hg = Math.min(255, qg + 38);
+              const hb = Math.min(255, qb + 34);
+
+              list.push({
+                pts,
+                color: 'rgb(' + qr + ',' + qg + ',' + qb + ')',
+                ridge: 'rgba(' + hr + ',' + hg + ',' + hb + ',0.52)',
+                lum,
+                edge: edgeTang.mag[idx],
+                phase: hash2(rx, ry, 71),
+                wScale: 0.85 + hash2(rx, ry, 89) * 0.3,
+              });
+            }
+          }
+
+          // 油画落笔顺序：先铺大面积暗调与低边缘笔触，最后提亮高光与轮廓焦点细节
+          list.sort((a, b) => a.lum + a.edge * 0.6 - (b.lum + b.edge * 0.6));
+          strokes = list;
+        }
+
+        // ===== 重绘层 =====
+        function renderGrid(now, animStart) {
+          ctx.fillStyle = state.surface;
+          ctx.fillRect(0, 0, W, H);
+          if (!fieldLum) return true;
+
+          ensureStrokes();
+          const motion = reduceMotion ? 'none' : state.motion;
+          const t = ((now - animStart) / 1000) * state.speed;
+          const revealDur = 1650 / Math.max(0.3, state.speed);
+          const revealProg = motion === 'reveal' ? clamp01((now - animStart) / revealDur) : 1;
+
+          // 先铺一层半透明薄涂底色（进场揭幕时随落笔进度渐显，露出画布底色呼吸感）
+          if (underCanvas) {
+            const bgLum = relLum(state.surfaceRgb);
+            ctx.save();
+            ctx.globalAlpha = (bgLum > 0.55 ? 0.24 : 0.34) * revealProg;
+            ctx.imageSmoothingEnabled = true;
+            ctx.drawImage(underCanvas, 0, 0, W, H);
+            ctx.restore();
+          }
+
+          const total = strokes.length;
+          const drawCount = motion === 'reveal' ? Math.ceil(total * revealProg) : total;
+          const baseW = state.width * thumbScale;
+          const brush = state.brush;
+          const lwMain =
+            baseW * (brush === 'impasto' ? 1.35 : brush === 'pointil' ? 1.15 : 1);
+
+          ctx.lineCap = 'butt';
+          ctx.lineJoin = 'bevel';
+
+          // 分两层（先暗后亮）并在每层内按油彩颜色桶合并路径，大幅降低软件渲染描边次数
+          const midSplit = Math.floor(drawCount * 0.55);
+          const ranges = [
+            [0, midSplit],
+            [midSplit, drawCount],
+          ];
+
+          for (let rIdx = 0; rIdx < 2; rIdx++) {
+            const startI = ranges[rIdx][0];
+            const endI = ranges[rIdx][1];
+            if (endI <= startI) continue;
+            const colorMap = new Map();
+            const ridgePath = brush === 'impasto' ? new Path2D() : null;
+
+            for (let i = startI; i < endI; i++) {
+              const st = strokes[i];
+              const p = st.pts;
+              let path = colorMap.get(st.color);
+              if (!path) {
+                path = new Path2D();
+                colorMap.set(st.color, path);
+              }
+
+              if (motion === 'drift') {
+                const life = (t * 0.46 + st.phase) % 1;
+                const fade = Math.sin(life * Math.PI);
+                if (fade < 0.16) continue;
+                const u = life * 2;
+                const k = u < 1 ? 0 : 2;
+                const f = u < 1 ? u : u - 1;
+                const x0 = p[k] + (p[k + 2] - p[k]) * f;
+                const y0 = p[k + 1] + (p[k + 3] - p[k + 1]) * f;
+                const x1 = p[k + 2] + (p[k + 4] - p[k + 2]) * f;
+                const y1 = p[k + 3] + (p[k + 5] - p[k + 3]) * f;
+                const x2 = p[k + 4] + (p[k + 6] - p[k + 4]) * f;
+                const y2 = p[k + 5] + (p[k + 7] - p[k + 5]) * f;
+                path.moveTo(x0, y0);
+                path.quadraticCurveTo(x1, y1, x2, y2);
+                if (ridgePath && fade > 0.35) {
+                  ridgePath.moveTo(x0 - 0.8, y0 - 1.1);
+                  ridgePath.quadraticCurveTo(x1 - 0.8, y1 - 1.1, x2 - 0.8, y2 - 1.1);
+                }
+              } else {
+                let swayX = 0;
+                let swayY = 0;
+                if (motion === 'sway') {
+                  const ang = t * 2.2 + st.phase * 6.283;
+                  swayX = Math.sin(ang) * 2.2 * thumbScale;
+                  swayY = Math.cos(ang * 0.85) * 1.8 * thumbScale;
+                }
+                if (brush === 'pointil') {
+                  path.moveTo(p[2], p[3]);
+                  path.quadraticCurveTo(
+                    p[4] + swayX * 0.5,
+                    p[5] + swayY * 0.5,
+                    p[6] + swayX,
+                    p[7] + swayY,
+                  );
+                } else {
+                  path.moveTo(p[0], p[1]);
+                  path.quadraticCurveTo(
+                    p[4] + swayX * 0.55,
+                    p[5] + swayY * 0.55,
+                    p[8] + swayX,
+                    p[9] + swayY,
+                  );
+                }
+                if (ridgePath) {
+                  ridgePath.moveTo(p[0] - 0.9, p[1] - 1.2);
+                  ridgePath.quadraticCurveTo(
+                    p[4] + swayX * 0.55 - 0.9,
+                    p[5] + swayY * 0.55 - 1.2,
+                    p[8] + swayX - 0.9,
+                    p[9] + swayY - 1.2,
+                  );
+                }
+              }
+            }
+
+            ctx.lineWidth = lwMain * (rIdx === 0 ? 1.06 : 0.92);
+            for (const [col, path] of colorMap) {
+              ctx.strokeStyle = col;
+              ctx.stroke(path);
+            }
+            if (ridgePath) {
+              ctx.strokeStyle = 'rgba(255,250,240,0.28)';
+              ctx.lineWidth = Math.max(0.9, lwMain * 0.22);
+              ctx.stroke(ridgePath);
+            }
+          }
+
+          if (motion === 'none') return true;
+          if (motion === 'reveal' && revealProg >= 1) return true;
+          return false;
+        }
+
+        // ===== 渲染调度（静止零开销，动画约 30 帧/秒，后台暂停） =====
+        let rafId = 0;
+        let lastFrame = 0;
+        let animStart = performance.now();
+        let dirty = true;
+
+        function tick(now) {
+          rafId = 0;
+          if (document.hidden) return;
+          if (!dirty && now - lastFrame < (thumbScale > 1 ? 85 : 32)) {
+            rafId = requestAnimationFrame(tick);
+            return;
+          }
+          dirty = false;
+          lastFrame = now;
+          const settled = renderGrid(now, animStart);
+          if (!settled) rafId = requestAnimationFrame(tick);
+        }
+
+        function scheduleDraw() {
+          dirty = true;
+          if (!rafId && !document.hidden) rafId = requestAnimationFrame(tick);
+        }
+
+        // ===== 启动与监听 =====
+        readCssVars();
+        resizeViewport();
+        ctx.fillStyle = state.surface;
+        ctx.fillRect(0, 0, W, H);
+
+        let prevMotion = state.motion;
+        new MutationObserver(() => {
+          readCssVars();
+          if (state.motion !== prevMotion) {
+            prevMotion = state.motion;
+            animStart = performance.now();
+          }
+          scheduleDraw();
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+
+        window.addEventListener('resize', () => {
+          resizeViewport();
+          if (sourceDrawable) resample();
+          scheduleDraw();
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = 0;
+          } else {
+            scheduleDraw();
+          }
+        });
+
+        motionQuery.addEventListener('change', (e) => {
+          reduceMotion = e.matches;
+          scheduleDraw();
+        });
+
+        function applyFallback(kind) {
+          const demo = buildDemoScene();
+          sourceDrawable = demo;
+          srcW = demo.width;
+          srcH = demo.height;
+          showFallbackTip(kind);
+          resample();
+          animStart = performance.now();
+          scheduleDraw();
+        }
+
+        const isFile = location.protocol === 'file:';
+        const img = new Image();
+        img.onload = () => {
+          sourceDrawable = img;
+          srcW = img.naturalWidth || img.width;
+          srcH = img.naturalHeight || img.height;
+          if (!resample()) {
+            applyFallback(isFile ? 'fileBlocked' : 'webBlocked');
+            return;
+          }
+          animStart = performance.now();
+          scheduleDraw();
+        };
+        img.onerror = () => {
+          applyFallback(isFile ? 'fileMissing' : 'webMissing');
+        };
+        img.src = CONFIG.photo;
+      })();
+    </script>
+  </body>
+</html>
